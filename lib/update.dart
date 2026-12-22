@@ -15,7 +15,7 @@ import 'ui/common.dart';
 import 'ui/motion.dart';
 
 /// Installierte Version. Muss zu `version:` in pubspec.yaml passen (test/update_test.dart prüft das).
-const appVersion = '1.8.0';
+const appVersion = '1.8.1';
 const _repo = 'Emre1001/CinemaMax';
 
 /// Beim Start: geladene Update-APKs und Windows-Setups löschen. Nach der Installation braucht sie niemand mehr,

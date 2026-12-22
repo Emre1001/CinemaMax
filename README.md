@@ -26,6 +26,10 @@ M3U, Xtream Codes, Stalker und freie IPTV-Sender in einer App. Ohne Werbung, ohn
 
 ---
 
+## 🛠️ Fehlerfix in 1.8.1
+
+- **An Fernseher senden** (QR-Code scannen, auf dem Handy eingeben): funktioniert wieder. Der bisherige Vermittler ntfy.sh nimmt keine Nachrichten mehr aus Webseiten an; die Seite sendet jetzt über öffentliche MQTT-Broker (HiveMQ, EMQX), weiterhin Ende-zu-Ende verschlüsselt. Der Fernseher braucht dafür 1.8.1
+
 ## 🆕 Neu in 1.8.0
 
 > [!IMPORTANT]

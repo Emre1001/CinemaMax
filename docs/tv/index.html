@@ -115,7 +115,7 @@
     </ol>
   </form>
 
-  <p class="note"><span aria-hidden="true">🔒</span><span data-t="note">Ende-zu-Ende verschlüsselt. Die Daten werden auf diesem Gerät mit dem Code verschlüsselt und nur so über den Vermittler (ntfy.sh) übertragen. Der Code selbst verlässt dieses Gerät nie.</span></p>
+  <p class="note"><span aria-hidden="true">🔒</span><span data-t="note">Ende-zu-Ende verschlüsselt. Die Daten werden auf diesem Gerät mit dem Code verschlüsselt und nur so über den Vermittler (ntfy.sh, HiveMQ, EMQX) übertragen. Der Code selbst verlässt dieses Gerät nie.</span></p>
   <footer><a href="../" data-t="home">CinemaMax herunterladen</a></footer>
 </main>
 
@@ -128,7 +128,7 @@
       s1: 'Code from the TV', codeHint: 'On the TV: Add server → Receive with code.', s2: 'Login', user: 'Username', pass: 'Password',
       show: 'Show', hide: 'Hide', mac: 'MAC address', name: 'Name (optional)', send: 'Send to TV', st1: 'Encrypted', st2: 'Sent',
       st3: 'Arrived on the TV', st4: 'TV connected', home: 'Download CinemaMax', url: 'Server URL', m3u: 'M3U link', portal: 'Portal URL',
-      note: 'End-to-end encrypted. The data is encrypted on this device with the code and only sent like that through the relay (ntfy.sh). The code itself never leaves this device.',
+      note: 'End-to-end encrypted. The data is encrypted on this device with the code and only sent like that through relays (ntfy.sh, HiveMQ, EMQX). The code itself never leaves this device.',
       fromQr: 'Code taken from the QR code ✓', badCode: 'The code has 10 characters, e.g. K7M2Q-9XR4T.', needUrl: 'Please enter the address.',
       noAnswer: 'No answer from the TV. Is the code still shown there?', tvSays: 'The TV reports: ', gotXtream: 'Xtream login found in the link ✓',
       badMac: 'MAC address looks wrong (00:1A:79:XX:XX:XX).',
@@ -138,7 +138,7 @@
       s1: 'Televizyondaki kod', codeHint: 'Televizyonda: Sunucu ekle → Kodla al.', s2: 'Giriş', user: 'Kullanıcı adı', pass: 'Şifre',
       show: 'Göster', hide: 'Gizle', mac: 'MAC adresi', name: 'Ad (isteğe bağlı)', send: 'Televizyona gönder', st1: 'Şifrelendi', st2: 'Gönderildi',
       st3: 'Televizyona ulaştı', st4: 'Televizyon bağlandı', home: 'CinemaMax indir', url: 'Sunucu URL', m3u: 'M3U bağlantısı', portal: 'Portal URL',
-      note: 'Uçtan uca şifreli. Veriler bu cihazda kodla şifrelenir ve aracı (ntfy.sh) üzerinden yalnızca şifreli gönderilir. Kodun kendisi bu cihazdan asla çıkmaz.',
+      note: 'Uçtan uca şifreli. Veriler bu cihazda kodla şifrelenir ve aracılar (ntfy.sh, HiveMQ, EMQX) üzerinden yalnızca şifreli gönderilir. Kodun kendisi bu cihazdan asla çıkmaz.',
       fromQr: 'Kod QR koddan alındı ✓', badCode: 'Kod 10 karakterden oluşur, ör. K7M2Q-9XR4T.', needUrl: 'Lütfen adresi gir.',
       noAnswer: 'Televizyondan yanıt yok. Kod hâlâ ekranda mı?', tvSays: 'Televizyon bildiriyor: ', gotXtream: 'Bağlantıda Xtream girişi bulundu ✓',
       badMac: 'MAC adresi hatalı görünüyor (00:1A:79:XX:XX:XX).',
@@ -253,6 +253,8 @@
         else if (m.state === 'ok') { progress('ok', null); finish(); }
         else { progress('received', t('tvSays') + (m.text || '')); finish(); }
       });
+      // Abo kurz abwarten (höchstens 4 s), damit die schnelle Antwort „angekommen“ nicht verloren geht
+      await Promise.race([stop.ready, new Promise((r) => setTimeout(r, 4000))]).catch(() => {});
       await l.send({
         k: 'server', type, url, name: $('name').value.trim(),
         user: type === 'xtream' ? $('user').value.trim() : '', pass: type === 'xtream' ? $('pass').value : '',
