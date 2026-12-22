@@ -45,11 +45,32 @@ class EpgStore extends ChangeNotifier {
 
   List<Prog> of(Source s, String? id) => id == null ? const [] : _data[s.id]?[id.toLowerCase()] ?? const [];
 
-  Prog? now(Source s, String? id) => of(s, id).where((p) => p.isNow).firstOrNull;
+  Prog? now(Source s, String? id) => nowIn(of(s, id));
 
   Prog? next(Source s, String? id) {
+    final l = of(s, id), i = _firstAfter(l, DateTime.now());
+    return i < l.length ? l[i] : null;
+  }
+
+  /// Laufende Sendung einer nach Beginn sortierten Liste. Halbierende Suche: Rückschau-Sender haben über
+  /// 500 Einträge, und jede sichtbare Kachel fragt bei jedem Neuaufbau.
+  static Prog? nowIn(List<Prog> l) {
     final n = DateTime.now();
-    return of(s, id).where((p) => p.start.isAfter(n)).firstOrNull;
+    // Sendungen können sich leicht überschneiden: die letzten begonnenen ansehen
+    for (var i = _firstAfter(l, n) - 1, k = 0; i >= 0 && k < 4; i--, k++) {
+      if (l[i].stop.isAfter(n)) return l[i];
+    }
+    return null;
+  }
+
+  /// Index der ersten Sendung, die nach [t] beginnt.
+  static int _firstAfter(List<Prog> l, DateTime t) {
+    var lo = 0, hi = l.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      l[mid].start.isAfter(t) ? hi = mid : lo = mid + 1;
+    }
+    return lo;
   }
 
   /// Andere EPG-Adresse eingetragen: alten Programmführer (Speicher und Datei) verwerfen.
@@ -130,7 +151,12 @@ class EpgStore extends ChangeNotifier {
 
 Future<Map<String, List<Prog>>> _readCache(String path) async => _decode(await File(path).readAsString());
 
-Future<void> _writeCache((String, Map<String, List<Prog>>) a) => File(a.$1).writeAsString(_encode(a.$2));
+/// Erst in eine Hilfsdatei, dann umbenennen: nie ein halb geschriebener Programmführer.
+Future<void> _writeCache((String, Map<String, List<Prog>>) a) async {
+  final tmp = File('${a.$1}.tmp');
+  await tmp.writeAsString(_encode(a.$2), flush: true);
+  await tmp.rename(a.$1);
+}
 
 String _encode(Map<String, List<Prog>> d) => jsonEncode({for (final e in d.entries) e.key: e.value});
 
@@ -143,9 +169,11 @@ final _attrRe = RegExp(r'''(\w+)=(?:"([^"]*)"|'([^']*)')''');
 final _titleRe = RegExp(r'<title[^>]*>([\s\S]*?)</title>');
 final _descRe = RegExp(r'<desc[^>]*>([\s\S]*?)</desc>');
 
+final _timeRe = RegExp(r'^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?\s*([+-]\d{4})?');
+
 /// "20261016203000 +0200" -> DateTime (lokal).
 DateTime? xmltvTime(String s) {
-  final m = RegExp(r'^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?\s*([+-]\d{4})?').firstMatch(s.trim());
+  final m = _timeRe.firstMatch(s.trim());
   if (m == null) return null;
   var t = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!), int.parse(m[4]!), int.parse(m[5]!),
       int.parse(m[6] ?? '0'));

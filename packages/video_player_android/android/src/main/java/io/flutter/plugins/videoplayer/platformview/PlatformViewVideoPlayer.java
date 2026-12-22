@@ -57,7 +57,7 @@ public class PlatformViewVideoPlayer extends VideoPlayer {
         asset.getMediaItem(),
         options,
         () -> {
-          ExoPlayer.Builder builder = io.flutter.plugins.videoplayer.IptvTuning.builder(context);
+          ExoPlayer.Builder builder = io.flutter.plugins.videoplayer.IptvTuning.builder(context, true);
           if (options.backBufferDurationMs != null) {
             if (options.backBufferDurationMs < 0) {
               throw new IllegalArgumentException("backBufferDurationMs must be at least 0");

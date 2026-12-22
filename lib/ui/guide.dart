@@ -9,6 +9,7 @@ import '../store.dart';
 import 'browse.dart';
 import 'common.dart';
 import 'player.dart';
+import 'motion.dart';
 
 String hhmm(BuildContext c, DateTime d) =>
     MaterialLocalizations.of(c).formatTimeOfDay(TimeOfDay.fromDateTime(d), alwaysUse24HourFormat: true);
@@ -32,7 +33,7 @@ class _GuideViewState extends State<GuideView> {
     return (_onlyWithEpg ? all.where((m) => epg.of(widget.source, m.epgId).isNotEmpty) : all).toList();
   }
 
-  void _playProg(MediaItem ch, Prog p, List<MediaItem> channels) {
+  Future<void> _playProg(MediaItem ch, Prog p, List<MediaItem> channels) async {
     if (p.isNow || !p.isPast) {
       openItem(context, widget.source, ch, siblings: channels);
       return;
@@ -43,7 +44,8 @@ class _GuideViewState extends State<GuideView> {
     }
     // Rückschau als „Film“ behandeln: spulbar, mit Fortschritt
     final item = MediaItem(id: '${ch.id}@${p.start.millisecondsSinceEpoch}', name: p.title, kind: Kind.movie, group: ch.name, logo: ch.logo);
-    PlayerScreen.open(context, widget.source, [PlayItem(Repo.catchupUrl(widget.source, ch, p.start, p.stop), '${ch.name} · ${p.title}', item)], 0);
+    final url = await Repo.catchupLink(widget.source, ch, p.start, p.stop);
+    if (mounted) PlayerScreen.open(context, widget.source, [PlayItem(url, '${ch.name} · ${p.title}', item)], 0);
   }
 
   @override
@@ -84,11 +86,13 @@ class _GuideViewState extends State<GuideView> {
           final nowIdx = progs.indexWhere((p) => !p.isPast);
           final wide = isWide(context);
 
-          final list = ListView.builder(
+          final list = ScrollFrom(
             key: ValueKey(ch.id),
+            offset: nowIdx.clamp(0, progs.length) * 86.0 - 86,
+            builder: (scroll) => ListView.builder(
             padding: const EdgeInsets.fromLTRB(12, 8, 20, 32),
             itemExtent: 86,
-            controller: ScrollController(initialScrollOffset: (nowIdx.clamp(0, progs.length) * 86.0 - 86).clamp(0, double.infinity)),
+            controller: scroll,
             itemCount: progs.length,
             itemBuilder: (c, i) => _ProgRow(
               p: progs[i],
@@ -96,7 +100,7 @@ class _GuideViewState extends State<GuideView> {
               autofocus: !wide && i == nowIdx,
               onTap: () => _playProg(ch, progs[i], channels),
             ),
-          );
+          ));
 
           final chList = ListView.builder(
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 24),
@@ -113,9 +117,10 @@ class _GuideViewState extends State<GuideView> {
                 onFocus: (v) {
                   if (v && i != _sel) setState(() => _sel = i);
                 },
-                child: Container(
+                child: AnimatedContainer(
+                  duration: fxMs(240),
                   padding: const EdgeInsets.symmetric(horizontal: 10),
-                  color: i == _sel ? store.accent.withValues(alpha: .14) : null,
+                  color: store.accent.withValues(alpha: i == _sel ? .16 : 0),
                   child: Row(children: [
                     SizedBox(width: 52, height: 34, child: Artwork(m.logo, m.name, fit: BoxFit.contain, width: 52)),
                     const SizedBox(width: 12),
@@ -156,7 +161,8 @@ class _GuideViewState extends State<GuideView> {
                   itemBuilder: (_, i) => Tap(
                     radius: 10,
                     onTap: () => setState(() => _sel = i),
-                    child: Container(
+                    child: AnimatedContainer(
+                      duration: fxMs(240),
                       width: 80,
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
@@ -175,16 +181,15 @@ class _GuideViewState extends State<GuideView> {
                   Pill(tr('Live'), icon: Icons.play_arrow_rounded, primary: true, onTap: () => openItem(context, widget.source, ch, siblings: channels)),
                 ]),
               ),
-              Expanded(child: list),
+              Expanded(child: FxSwitch(id: ch.id, order: _sel, child: list)),
             ]);
           }
           return Column(children: [
             filter,
             Expanded(
               child: Row(children: [
-                SizedBox(width: 320, child: FocusTraversalGroup(child: chList)),
-                Container(width: 1, color: line),
-                Expanded(child: FocusTraversalGroup(child: list)),
+                SizedBox(width: 320, child: FxGroup(child: chList)),
+                Expanded(child: FxGroup(child: FxSwitch(id: ch.id, order: _sel, distance: 24, child: list))),
               ]),
             ),
           ]);

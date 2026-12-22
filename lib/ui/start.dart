@@ -94,7 +94,7 @@ Future<void> askLink(BuildContext c) async {
   final clip = await Clipboard.getData(Clipboard.kTextPlain).catchError((_) => null);
   final ctrl = TextEditingController(text: extractLink(clip?.text ?? '') ?? '');
   if (!c.mounted) return;
-  final v = await showDialog<String>(
+  final v = await fxDialog<String>(
     context: c,
     builder: (d) => AlertDialog(
       title: Text(tr('Link öffnen')),
@@ -143,7 +143,7 @@ class _StartScreenState extends State<StartScreen> {
     final pin = store.get('pin', '');
     while (pin.isNotEmpty && store.get('pinOnStart', false) && mounted) {
       final c = TextEditingController();
-      final v = await showDialog<String>(
+      final v = await fxDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (d) => AlertDialog(
@@ -191,94 +191,175 @@ class _StartScreenState extends State<StartScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width > 640;
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width > 640;
+    final short = size.height < 620; // Fernseher (540 logische Pixel), Handy quer
+    void open(Widget page) =>
+        Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) => mounted ? setState(() {}) : null);
+    final last = store.get('lastSource', '');
+    final resume = store.sources.where((s) => s.id == last).firstOrNull ?? (store.get('lastMode', '') == 'iptv' ? iptvSource() : null);
+    final lists = store.sources.where((s) => s.type == SourceType.iptv).length + 1;
+    final servers = store.sources.length - lists + 1;
     final cards = [
       _ModeCard(
-        autofocus: true,
+        autofocus: resume == null,
+        compact: short,
         icon: Icons.satellite_alt_rounded,
         title: tr('IPTV'),
         text: tr('Freie Live-Sender aus aller Welt\nund eigene IPTV-Listen.'),
-        foot: () {
-          final n = store.sources.where((s) => s.type == SourceType.iptv).length + 1;
-          return n == 1 ? tr('1 Liste') : tr('{0} Listen', [n]);
-        }(),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SourcesScreen(iptv: true)))
-            .then((_) => setState(() {})),
+        foot: lists == 1 ? tr('1 Liste') : tr('{0} Listen', [lists]),
+        onTap: () => open(const SourcesScreen(iptv: true)),
       ),
       _ModeCard(
+        compact: short,
         icon: Icons.dns_rounded,
         title: tr('M3U / Xtream / Stalker'),
         text: tr('Playlist, Xtream-Codes oder Stalker-Portal.\nLive, Filme und Serien.'),
-        foot: () {
-          final n = store.sources.where((s) => s.type != SourceType.iptv).length;
-          return n == 1 ? tr('1 Server gespeichert') : tr('{0} Server gespeichert', [n]);
-        }(),
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SourcesScreen()))
-            .then((_) => setState(() {})),
+        foot: servers == 1 ? tr('1 Server gespeichert') : tr('{0} Server gespeichert', [servers]),
+        onTap: () => open(const SourcesScreen()),
       ),
     ];
-    // Handy quer: weniger Höhe als Inhalt, dann scrollen; sonst verteilen die Spacer den Platz wie bisher
+    Widget round(IconData icon, String tip, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: Tap(
+            radius: 100,
+            scale: 1.12,
+            onTap: onTap,
+            child: Tooltip(
+                message: tip,
+                child: Container(color: ink(.07), padding: const EdgeInsets.all(11), child: Icon(icon, size: 21))),
+          ),
+        );
+    // Handy quer: weniger Höhe als Inhalt, dann scrollen; sonst verteilen die Spacer den Platz
     return Scaffold(
       body: Stack(children: [
-       SafeArea(
-        child: LayoutBuilder(
-          builder: (_, box) => SingleChildScrollView(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: IntrinsicHeight(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: wide ? 56 : 20, vertical: 24),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Rise(0, distance: 12, child: Row(children: [
-                      const Wordmark(),
+        Positioned.fill(child: _PosterWall(_wall())),
+        SafeArea(
+          child: LayoutBuilder(
+            builder: (_, box) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: IntrinsicHeight(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: wide ? 64 : 20, vertical: short ? 20 : 28),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Rise(0,
+                          distance: 12,
+                          child: Row(children: [
+                            const Expanded(child: Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, child: Wordmark()))),
+                            round(Icons.link_rounded, tr('Link öffnen'), () => askLink(context)),
+                            // Downloads auch ohne Internet erreichbar
+                            round(Icons.download_rounded, tr('Downloads'), () => open(const DownloadsScreen())),
+                            round(Icons.tune_rounded, tr('Einstellungen'), () => open(const SettingsScreen())),
+                          ])),
+                      const SizedBox(height: 20),
                       const Spacer(),
-                      Tap(
-                        radius: 100,
-                        onTap: () => askLink(context),
-                        child: Tooltip(
-                          message: tr('Link öffnen'),
-                          child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.link_rounded)),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      // Downloads auch ohne Internet erreichbar
-                      Tap(
-                        radius: 100,
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsScreen())),
-                        child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.download_rounded)),
-                      ),
-                      const SizedBox(width: 4),
-                      Tap(
-                        radius: 100,
-                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))
-                            .then((_) => setState(() {})),
-                        child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.tune_rounded)),
-                      ),
-                    ])),
-                    const Spacer(),
-                    Rise(1,
-                        child: Text(tr('Was möchtest du schauen?'),
-                            style: TextStyle(fontSize: wide ? 38 : 28, fontWeight: FontWeight.w800, letterSpacing: -1.2))),
-                    const SizedBox(height: 24),
-                    wide
-                        ? IntrinsicHeight(
-                            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                              Expanded(child: Rise(2, child: cards[0])),
-                              const SizedBox(width: 20),
-                              Expanded(child: Rise(3, child: cards[1])),
-                            ]),
-                          )
-                        : Column(children: [Rise(2, child: cards[0]), const SizedBox(height: 14), Rise(3, child: cards[1])]),
-                    const Spacer(flex: 2),
+                      Rise(1,
+                          child: Text(tr('Was möchtest du schauen?'),
+                              style: TextStyle(
+                                  fontSize: short ? 40 : (wide ? 56 : 36),
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: wide ? -2 : -1.2,
+                                  height: 1.05))),
+                      if (resume != null) ...[
+                        SizedBox(height: short ? 14 : 22),
+                        Rise(2,
+                            child: Pill(tr('Weiter mit {0}', [resume.name]),
+                                icon: Icons.play_arrow_rounded,
+                                primary: true,
+                                autofocus: true,
+                                onTap: () => openSource(context, resume))),
+                      ],
+                      SizedBox(height: short ? 20 : 36),
+                      wide
+                          ? IntrinsicHeight(
+                              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                Expanded(child: Rise(3, child: cards[0])),
+                                const SizedBox(width: 20),
+                                Expanded(child: Rise(4, child: cards[1])),
+                              ]),
+                            )
+                          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Rise(3, child: cards[0]), const SizedBox(height: 14), Rise(4, child: cards[1])]),
+                      const Spacer(),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Poster des zuletzt Gesehenen und der Favoriten für den Hintergrund. Nicht vor der PIN-Abfrage.
+  List<String> _wall() {
+    if (store.get('pin', '').isNotEmpty && store.get('pinOnStart', false)) return const [];
+    final out = <String>{};
+    final seen = store.history.values.toList()..sort((a, b) => (b['ts'] as int).compareTo(a['ts'] as int));
+    for (final e in [...seen, ...store.favs.values]) {
+      final i = e['item'];
+      if (i is! Map || i['kind'] == Kind.live.index || (store.hideAdult && isAdult('${i['group']}'))) continue;
+      if ('${i['logo']}'.startsWith('http')) out.add('${i['logo']}');
+      if (out.length == 6) break;
+    }
+    return out.toList();
+  }
+}
+
+/// Poster rechts hinter dem Startbildschirm, zur Schrift hin ausgeblendet. Ohne Verlauf bleibt es ruhig leer.
+class _PosterWall extends StatelessWidget {
+  final List<String> urls;
+  const _PosterWall(this.urls);
+
+  @override
+  Widget build(BuildContext context) {
+    if (urls.isEmpty) return const SizedBox.shrink();
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width > 900;
+    return Stack(fit: StackFit.expand, children: [
+      Opacity(opacity: isLight ? .3 : .28, child: SoftBackdrop(urls.first)),
+      if (wide && urls.length > 2)
+        Align(
+          alignment: Alignment.topRight,
+          child: SizedBox(
+            width: size.width * .46,
+            height: size.height * .7,
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topRight,
+                maxHeight: double.infinity,
+                child: Transform.rotate(
+                  angle: -.08,
+                  child: Wrap(spacing: 16, runSpacing: 16, alignment: WrapAlignment.end, children: [
+                    for (final (i, u) in urls.indexed)
+                      Rise(i + 2,
+                          distance: 60,
+                          child: SizedBox(
+                            width: size.width * .13,
+                            child: AspectRatio(
+                              aspectRatio: 2 / 3,
+                              child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Artwork(u, '', width: 200)),
+                            ),
+                          )),
                   ]),
                 ),
               ),
             ),
           ),
         ),
-       ),
-      ]),
-    );
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: [bg, bg.withValues(alpha: .86), bg.withValues(alpha: .35)], stops: const [.3, .58, 1]),
+        ),
+      ),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+              begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [bg.withValues(alpha: .35), bg.withValues(alpha: 0), bg], stops: const [0, .25, .72]),
+        ),
+      ),
+    ]);
   }
 }
 
@@ -288,10 +369,10 @@ class Wordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 10,
-          height: 22,
-          decoration: BoxDecoration(color: store.accent, borderRadius: BorderRadius.circular(3)),
+        // App-Logo (wie das Symbol auf dem Startbildschirm des Geräts), klein dekodiert
+        ClipRRect(
+          borderRadius: BorderRadius.circular(7),
+          child: Image.asset('assets/icon.png', width: 30, height: 30, cacheWidth: 96, filterQuality: FilterQuality.medium),
         ),
         if (!compact) const SizedBox(width: 10),
         if (!compact)
@@ -303,7 +384,7 @@ class _ModeCard extends StatelessWidget {
   final IconData icon;
   final String title, text, foot;
   final VoidCallback onTap;
-  final bool autofocus;
+  final bool autofocus, compact;
 
   const _ModeCard(
       {required this.icon,
@@ -311,41 +392,33 @@ class _ModeCard extends StatelessWidget {
       required this.text,
       required this.foot,
       required this.onTap,
+      this.compact = false,
       this.autofocus = false});
 
   @override
-  Widget build(BuildContext context) => Tap(
-        autofocus: autofocus,
-        onTap: onTap,
-        radius: 18,
-        scale: 1.03,
-        child: Container(
-          padding: const EdgeInsets.all(26),
-          decoration: BoxDecoration(
-            color: surface.withValues(alpha: .78),
-            border: Border.all(color: line),
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(color: store.accent.withValues(alpha: .16), borderRadius: BorderRadius.circular(16)),
-              child: Icon(icon, size: 30, color: store.accent),
-            ),
-            const SizedBox(height: 22),
-            Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -.6)),
-            const SizedBox(height: 8),
-            Text(text, style: TextStyle(color: textDim, fontSize: 15, height: 1.4)),
-            const SizedBox(height: 22),
-            Row(children: [
-              Text(foot, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              const Icon(Icons.arrow_forward_rounded, size: 20),
-            ]),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final words = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title, style: TextStyle(fontSize: compact ? 21 : 26, fontWeight: FontWeight.w800, letterSpacing: -.6)),
+      const SizedBox(height: 6),
+      Text(text, style: TextStyle(color: textDim, fontSize: compact ? 13.5 : 15, height: 1.4)),
+      const SizedBox(height: 14),
+      Text(foot, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: ink(.8))),
+    ]);
+    final sign = Icon(icon, size: compact ? 34 : 44, color: store.accent);
+    return Tap(
+      autofocus: autofocus,
+      onTap: onTap,
+      radius: 20,
+      scale: 1.03,
+      child: Container(
+        padding: EdgeInsets.all(compact ? 20 : 28),
+        color: surface.withValues(alpha: isLight ? .9 : .86),
+        child: compact
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [sign, const SizedBox(width: 18), Expanded(child: words)])
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [sign, const SizedBox(height: 26), words]),
+      ),
+    );
+  }
 }
 
 // ---------------- Serverauswahl ----------------
@@ -384,7 +457,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     switch (a) {
       case 'epg':
         final c = TextEditingController(text: store.get('epgUrl_${s.id}', ''));
-        final v = await showDialog<String>(
+        final v = await fxDialog<String>(
           context: context,
           builder: (d) => AlertDialog(
             title: Text(tr('EPG-URL (XMLTV, auch .gz)')),
@@ -767,7 +840,7 @@ class _SourceEditorState extends State<SourceEditor> {
                 switch (_type) {
                   SourceType.xtream => tr('Server-URL (http://host:port)'),
                   SourceType.stalker => tr('Portal-URL (http://host:port/c/)'),
-                  _ => tr('M3U-URL'),
+                  _ => tr('M3U-URL, Datei oder Ordner'),
                 },
                 type: TextInputType.url),
             if (_type == SourceType.xtream) ...[

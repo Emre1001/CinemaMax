@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release-Schlüssel: nur auf dem eigenen Rechner (android/key.properties und android/cinemamax.keystore, beide in
+// .gitignore). Fehlt er, z. B. in der CI, wird mit dem Debug-Schlüssel signiert: solche APKs nicht veröffentlichen.
+val releaseKey = rootProject.file("key.properties").takeIf { it.exists() }?.let { f ->
+    Properties().apply { f.inputStream().use { load(it) } }
 }
 
 android {
@@ -29,24 +37,20 @@ android {
         versionName = flutter.versionName
     }
 
-    // CI (GitHub Actions): mit dem Schlüssel aus den Repository-Secrets signieren, damit die APK sich über
-    // vorhandene Installationen aktualisieren lässt. Lokal ohne CM_KEYSTORE: wie bisher der eigene Debug-Schlüssel.
-    val ciKeystore = System.getenv("CM_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
     signingConfigs {
-        if (ciKeystore != null) {
-            create("ci") {
-                storeFile = ciKeystore
-                // Standardwerte des Android-Debug-Schlüssels, falls keine eigenen gesetzt sind
-                storePassword = System.getenv("CM_KEYSTORE_PASSWORD")?.ifEmpty { null } ?: "android"
-                keyAlias = System.getenv("CM_KEY_ALIAS")?.ifEmpty { null } ?: "androiddebugkey"
-                keyPassword = System.getenv("CM_KEY_PASSWORD")?.ifEmpty { null } ?: "android"
+        releaseKey?.let { k ->
+            create("release") {
+                storeFile = rootProject.file(k.getProperty("storeFile"))
+                storePassword = k.getProperty("storePassword")
+                keyAlias = k.getProperty("keyAlias")
+                keyPassword = k.getProperty("keyPassword")
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = if (ciKeystore != null) signingConfigs.getByName("ci") else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
         }
     }
 }

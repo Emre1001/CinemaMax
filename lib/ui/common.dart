@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../i18n.dart';
 import '../store.dart';
+import 'motion.dart';
 
 // ---------------- Farben ----------------
 /// Helles Erscheinungsbild aktiv (Einstellung „Erscheinungsbild“, „system“ folgt dem Gerät). Von der App gesetzt.
@@ -19,11 +21,21 @@ bool resolveLight() {
   return t == 'light' || (t == 'system' && PlatformDispatcher.instance.platformBrightness == Brightness.light);
 }
 
-Color get bg => isLight ? const Color(0xFFF4F4F7) : kBg;
+/// Hell/Dunkel wechseln: das neue Aussehen wächst als Kreis aus dem gewählten Element.
+void setTheme(String v) {
+  final old = resolveLight(), next = v == 'system' ? PlatformDispatcher.instance.platformBrightness == Brightness.light : v == 'light';
+  void change() => store.set('theme', v);
+  old == next ? change() : FxReveal.run(change, origin: FxOrigin.recent);
+}
+
+/// Sprache wechseln: alle Texte blenden gemeinsam über.
+void setLang(String v) => FxReveal.run(() => store.set('lang', v));
+
+Color get bg => isLight ? const Color(0xFFF5F5F7) : kBg;
 Color get surface => isLight ? const Color(0xFFFFFFFF) : kSurface;
-Color get surface2 => isLight ? const Color(0xFFE9E9EF) : kSurface2;
-Color get line => isLight ? const Color(0xFFD9D9E0) : kLine;
-Color get textDim => isLight ? const Color(0xFF66666F) : kDim;
+Color get surface2 => isLight ? const Color(0xFFE8E8ED) : kSurface2;
+Color get line => isLight ? const Color(0xFFDADAE0) : kLine;
+Color get textDim => isLight ? const Color(0xFF62626B) : kDim;
 
 /// Schrift- und Symbolfarbe auf dem Hintergrund.
 Color get fg => isLight ? const Color(0xFF111114) : Colors.white;
@@ -32,11 +44,11 @@ Color get fg => isLight ? const Color(0xFF111114) : Colors.white;
 Color ink(double a) => fg.withValues(alpha: a);
 
 // Immer dunkel: Player über dem Video
-const kBg = Color(0xFF0A0A0B);
-const kSurface = Color(0xFF141416);
-const kSurface2 = Color(0xFF1D1D21);
-const kLine = Color(0xFF2A2A30);
-const kDim = Color(0xFF8E8E96);
+const kBg = Color(0xFF08080A);
+const kSurface = Color(0xFF151518);
+const kSurface2 = Color(0xFF202025);
+const kLine = Color(0xFF2B2B31);
+const kDim = Color(0xFF9A9AA3);
 
 // ---------------- Gerätetyp ----------------
 enum Ff { phone, tablet, tv, desktop }
@@ -97,7 +109,7 @@ class Tap extends StatefulWidget {
 }
 
 class _TapState extends State<Tap> {
-  bool _focus = false, _hover = false, _longFired = false, _down = false, _autofocused = false;
+  bool _focus = false, _hover = false, _longFired = false, _down = false, _press = false, _autofocused = false;
   FocusNode? _own;
   FocusNode get _node => widget.focusNode ?? (_own ??= FocusNode());
 
@@ -138,24 +150,41 @@ class _TapState extends State<Tap> {
   /// Fokus sichtbar machen: Fernseher immer, sonst nur nach Tastatur-/Pfeil-Eingabe (nicht nach Tippen).
   bool get _ring => _focus && (isAndroidTv || FocusManager.instance.highlightMode == FocusHighlightMode.traditional);
 
+  void _tap() {
+    FxOrigin.mark(context);
+    widget.onTap?.call();
+  }
+
+  void _long() {
+    FxOrigin.mark(context);
+    widget.onLongPress?.call();
+  }
+
+  void _pressed(bool v) {
+    if (_press != v && mounted) setState(() => _press = v);
+  }
+
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     final k = e.logicalKey;
     if (k == LogicalKeyboardKey.contextMenu && e is KeyDownEvent && widget.onLongPress != null) {
-      widget.onLongPress!();
+      _long();
       return KeyEventResult.handled;
     }
     if (!_activate.contains(k)) return KeyEventResult.ignored;
     if (e is KeyDownEvent) {
       _longFired = false;
       _down = true;
+      _pressed(true);
     } else if (e is KeyRepeatEvent) {
       if (!_longFired && widget.onLongPress != null) {
         _longFired = true;
-        widget.onLongPress!();
+        _pressed(false);
+        _long();
       }
     } else if (e is KeyUpEvent) {
       // Nur auslösen, wenn der Tastendruck hier begann (nicht nach Fokuswechsel/Seitenwechsel)
-      if (_down && !_longFired) widget.onTap?.call();
+      _pressed(false);
+      if (_down && !_longFired) _tap();
       _down = false;
     }
     return KeyEventResult.handled;
@@ -169,8 +198,10 @@ class _TapState extends State<Tap> {
       focusNode: _node,
       onKeyEvent: _key,
       onFocusChange: (v) {
-        setState(() => _focus = v);
-        if (!v) _down = false;
+        setState(() {
+          _focus = v;
+          if (!v) _down = _press = false;
+        });
         widget.onFocus?.call(v);
       },
       child: MouseRegion(
@@ -179,12 +210,16 @@ class _TapState extends State<Tap> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
+          onTap: widget.onTap == null ? null : _tap,
+          onLongPress: widget.onLongPress == null ? null : _long,
+          onTapDown: widget.onTap == null ? null : (_) => _pressed(true),
+          onTapUp: (_) => _pressed(false),
+          onTapCancel: () => _pressed(false),
           child: AnimatedScale(
-            scale: _ring ? widget.scale : (_hover ? 1 + (widget.scale - 1) / 2 : 1),
-            duration: store.anim,
-            curve: Curves.easeOutCubic,
+            // Drücken gibt nach, Fokus federt nach vorn
+            scale: (_ring ? widget.scale : (_hover ? 1 + (widget.scale - 1) / 2 : 1)) * (_press ? .965 : 1),
+            duration: fxMs(_press ? 90 : (_ring || _hover ? 460 : 220)),
+            curve: _press || !(_ring || _hover) ? Curves.easeOutCubic : Motion.spring,
             child: AnimatedContainer(
               duration: store.anim,
               decoration: BoxDecoration(
@@ -301,6 +336,119 @@ class _ArtworkState extends State<Artwork> {
   }
 }
 
+/// Sanfter Farbhintergrund aus einem Bild. Der Weichzeichner läuft nur einmal auf einem winzigen Bild, danach
+/// wird das Ergebnis groß gezogen: kein Aufwand je Bild wie bei einem echten Weichzeichner (TV-Boxen).
+class SoftBackdrop extends StatefulWidget {
+  final String? url;
+  const SoftBackdrop(this.url, {super.key});
+
+  @override
+  State<SoftBackdrop> createState() => _SoftBackdropState();
+}
+
+class _SoftBackdropState extends State<SoftBackdrop> {
+  static const _w = 40;
+  static final _cache = <String, ui.Image>{}; // je ~10 KB
+  ui.Image? _image;
+  ImageStream? _stream;
+  late final _listener = ImageStreamListener(_loaded, onError: (_, _) {});
+  bool _instant = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(SoftBackdrop old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) _load();
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    _image?.dispose();
+    super.dispose();
+  }
+
+  void _load() {
+    _stream?.removeListener(_listener);
+    _stream = null;
+    final u = widget.url;
+    final hit = _cache[u];
+    _image?.dispose();
+    _image = hit?.clone();
+    _instant = hit != null;
+    if (hit != null || u == null || !u.startsWith('http') || !store.get('showLogos', true)) return;
+    _stream = ResizeImage(NetworkImage(u, headers: {'User-Agent': store.userAgent}), width: _w).resolve(ImageConfiguration.empty)
+      ..addListener(_listener);
+  }
+
+  Future<void> _loaded(ImageInfo info, bool _) async {
+    final u = widget.url!, src = info.image;
+    final h = (_w * src.height / src.width).round().clamp(8, 90);
+    final rec = ui.PictureRecorder();
+    Canvas(rec).drawImageRect(
+      src,
+      Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
+      Rect.fromLTWH(0, 0, _w.toDouble(), h.toDouble()),
+      Paint()
+        ..filterQuality = FilterQuality.medium
+        ..imageFilter = ui.ImageFilter.blur(sigmaX: 5, sigmaY: 5, tileMode: TileMode.clamp),
+    );
+    final pic = rec.endRecording();
+    try {
+      final out = await pic.toImage(_w, h);
+      if (_cache.length >= 40) _cache.remove(_cache.keys.first)?.dispose();
+      _cache.remove(u)?.dispose();
+      _cache[u] = out;
+      if (mounted && widget.url == u) {
+        setState(() {
+          _image?.dispose();
+          _image = out.clone();
+        });
+      }
+    } catch (_) {
+      // Grafikspeicher knapp: dann ohne Hintergrund
+    } finally {
+      pic.dispose();
+      info.dispose();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+        opacity: _image == null ? 0 : 1,
+        duration: _instant ? Duration.zero : fxMs(500),
+        child: SizedBox.expand(child: RawImage(image: _image, fit: BoxFit.cover, filterQuality: FilterQuality.medium)),
+      );
+}
+
+/// Liste, die bei [offset] beginnt. Hält den ScrollController über Neuaufbauten und gibt ihn wieder frei.
+class ScrollFrom extends StatefulWidget {
+  final double offset;
+  final Widget Function(ScrollController) builder;
+  const ScrollFrom({super.key, required this.offset, required this.builder});
+
+  @override
+  State<ScrollFrom> createState() => _ScrollFromState();
+}
+
+class _ScrollFromState extends State<ScrollFrom> {
+  late final _c = ScrollController(initialScrollOffset: math.max(0, widget.offset));
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_c);
+}
+
 class SectionTitle extends StatelessWidget {
   final String text;
   final Widget? trailing;
@@ -308,10 +456,11 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
+        padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
         child: Row(children: [
-          Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, letterSpacing: -.2)),
-          const Spacer(),
+          Expanded(
+            child: Text(text, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -.4)),
+          ),
           ?trailing,
         ]),
       );
@@ -347,28 +496,47 @@ class Pill extends StatelessWidget {
       radius: 100,
       scale: 1.06,
       child: AnimatedContainer(
-        duration: store.anim,
-        padding: EdgeInsets.symmetric(horizontal: primary ? 22 : 14, vertical: primary ? 12 : 8),
-        color: on ? (primary ? accent : fg) : surface2,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (icon != null) ...[
-            Icon(icon, size: 18, color: on ? (primary ? store.onAccent : bg) : fg),
-            const SizedBox(width: 6),
-          ],
-          Text(label,
-              style: TextStyle(
-                  color: on ? (primary ? store.onAccent : bg) : fg,
-                  fontWeight: FontWeight.w600,
-                  fontSize: primary ? 15 : 13)),
-        ]),
+        duration: fxMs(240),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.symmetric(horizontal: primary ? 22 : 15, vertical: primary ? 12 : 9),
+        color: on ? (primary ? accent : fg) : ink(isLight ? .07 : .1),
+        // Breite wächst mit, wenn sich die Beschriftung ändert („Favorit“ → „In Favoriten“)
+        child: AnimatedSize(
+          duration: fxMs(260),
+          curve: Motion.enter,
+          alignment: Alignment.centerLeft,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[
+              FxMorph(id: icon, turn: true, alignment: Alignment.center, child: Icon(icon, size: 18, color: on ? (primary ? store.onAccent : bg) : fg)),
+              const SizedBox(width: 7),
+            ],
+            Flexible(
+              child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: on ? (primary ? store.onAccent : bg) : fg,
+                    fontWeight: FontWeight.w600,
+                    fontSize: primary ? 15 : 13.5))),
+          ]),
+        ),
       ),
     );
   }
 }
 
-void toast(BuildContext c, String msg) => ScaffoldMessenger.of(c)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating, width: 420));
+void toast(BuildContext c, String msg) {
+  // Handy: Abstand zum Rand statt fester Breite (420 ist breiter als der Bildschirm)
+  final narrow = MediaQuery.sizeOf(c).width < 460;
+  ScaffoldMessenger.of(c)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(msg),
+      behavior: SnackBarBehavior.floating,
+      width: narrow ? null : 420,
+      margin: narrow ? const EdgeInsets.fromLTRB(12, 0, 12, 12) : null,
+    ));
+}
 
 /// Auswahlliste als Dialog, D-Pad-tauglich. Gibt gewählten Wert zurück.
 /// Alle Einträge werden gebaut (nicht erst beim Scrollen): sonst existiert der gewählte Eintrag weit unten
@@ -376,7 +544,7 @@ void toast(BuildContext c, String msg) => ScaffoldMessenger.of(c)
 Future<T?> pick<T>(BuildContext c, String title, Map<T, String> options, {T? current, Widget Function(T)? leading}) {
   final entries = options.entries.toList();
   final focusIndex = current == null ? 0 : entries.indexWhere((e) => e.key == current).clamp(0, entries.length);
-  return showDialog<T>(
+  return fxDialog<T>(
     context: c,
     builder: (c) {
       Widget row(int i) {
@@ -406,13 +574,13 @@ Future<T?> pick<T>(BuildContext c, String title, Map<T, String> options, {T? cur
                 for (var i = 0; i < entries.length; i++) row(i),
               ]),
             )
-          : ListView.builder(
+          : ScrollFrom(offset: focusIndex * 48.0 - 200, builder: (scroll) => ListView.builder(
               padding: pad,
               itemExtent: 48,
-              controller: ScrollController(initialScrollOffset: math.max(0, focusIndex * 48.0 - 200)),
+              controller: scroll,
               itemCount: entries.length,
               itemBuilder: (_, i) => row(i),
-            );
+            ));
       return Dialog(
         backgroundColor: surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -466,7 +634,7 @@ class InputBox extends StatelessWidget {
 
   Future<void> _edit(BuildContext context) async {
     final c = TextEditingController(text: controller.text);
-    final v = await showDialog<String>(
+    final v = await fxDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(decoration.labelText ?? decoration.hintText ?? ''),
@@ -528,6 +696,7 @@ class InputBox extends StatelessWidget {
             enabledBorder: const UnderlineInputBorder(borderSide: BorderSide.none),
             focusedBorder: const UnderlineInputBorder(borderSide: BorderSide.none),
           ),
+          textAlignVertical: decoration.labelText == null ? TextAlignVertical.center : null,
           isEmpty: controller.text.isEmpty,
           child: Text(secret ? '•' * controller.text.length : controller.text, style: style),
         ),

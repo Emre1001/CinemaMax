@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,11 +14,14 @@ import '../repo.dart';
 import '../store.dart';
 import 'common.dart';
 import 'detail.dart';
+import 'home.dart';
 import 'guide.dart';
 import 'downloads_view.dart';
 import 'player.dart';
+import 'preview.dart';
 import 'settings.dart';
 import 'start.dart';
+import 'motion.dart';
 
 enum Tab { mine, live, guide, movie, series, search, downloads, settings, more }
 
@@ -37,14 +42,20 @@ Kind? _kindOf(Tab t) => switch (t) { Tab.live => Kind.live, Tab.movie => Kind.mo
 /// Öffnet Film/Serie im Detail oder spielt Live-Sender direkt (mit Senderliste zum Zappen).
 void openItem(BuildContext c, Source s, MediaItem m, {List<MediaItem>? siblings}) {
   if (m.kind != Kind.live) {
-    Navigator.push(c, MaterialPageRoute(builder: (_) => DetailScreen(source: s, item: m)));
+    final tag = PosterTag.next;
+    Navigator.push(c, MaterialPageRoute(builder: (_) => DetailScreen(source: s, item: m, heroTag: tag)));
     return;
   }
   // Nach ID suchen: Favoriten/Verlauf liefern bei jedem Aufruf neue Objekte
   var list = siblings ?? [m];
   var i = list.indexWhere((x) => x.id == m.id);
   if (i < 0) (list, i) = ([m], 0);
-  PlayerScreen.open(c, s, [for (final x in list) PlayItem(x.url!, x.name, x)], i);
+  final items = [for (final x in list) PlayItem(x.url!, x.name, x)];
+  // Fernseher: läuft der Sender schon in der Vorschau, spielt deren Player im Vollbild weiter
+  LivePreview.take(m).then((h) {
+    if (c.mounted) return PlayerScreen.open(c, s, items, i, handoff: h?.engine, from: h?.from);
+    h?.engine?.dispose();
+  });
 }
 
 void toggleFav(BuildContext c, Source s, MediaItem m) {
@@ -94,7 +105,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
       if (!mounted) return;
       // Programmführer im Hintergrund laden
       if (store.get('epg', true)) epg.ensure(widget.source, lib);
-      final start = Tab.values.byName(store.get('startTab', 'mine'));
+      // Unbekannter Wert (alte Sicherung): Start, statt „Server nicht erreichbar“ zu melden
+      final start = Tab.values.asNameMap()[store.get('startTab', 'mine')] ?? Tab.mine;
       setState(() {
         _lib = lib;
         _tab = _tabs.contains(start) || (start == Tab.guide && _hasGuide) ? start : (_contentTabs.firstOrNull ?? Tab.search);
@@ -117,8 +129,17 @@ class _BrowseScreenState extends State<BrowseScreen> {
 
   void _openSearch() => setState(() => _tab = Tab.search);
 
-  Widget _content(Tab t) => switch (t) {
-        Tab.mine => MineView(source: widget.source, lib: _lib!),
+  /// Bereich mit Übergang in Laufrichtung: in der Seitenleiste senkrecht, auf dem Handy seitlich.
+  Widget _body({Widget? header}) => FxSwitch(
+        id: _tab,
+        order: const [Tab.search, Tab.mine, Tab.live, Tab.guide, Tab.movie, Tab.series, Tab.downloads, Tab.settings, Tab.more]
+            .indexOf(_tab),
+        axis: isWide(context) ? Axis.vertical : Axis.horizontal,
+        child: _content(_tab, header),
+      );
+
+  Widget _content(Tab t, Widget? header) => switch (t) {
+        Tab.mine => MineView(source: widget.source, lib: _lib!, header: header),
         Tab.guide => GuideView(source: widget.source, lib: _lib!),
         Tab.search => SearchView(source: widget.source, lib: _lib!),
         Tab.settings => const SettingsBody(focusOnOpen: true),
@@ -171,14 +192,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
   Widget build(BuildContext context) {
     if (_lib == null) {
       return Scaffold(
-        body: Center(
-          child: _error == null
-              ? Column(mainAxisSize: MainAxisSize.min, children: [
-                  const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(strokeWidth: 3)),
-                  const SizedBox(height: 20),
-                  Text(tr('Lade {0} …', [widget.source.name]), style: TextStyle(color: textDim)),
-                ])
-              : Column(mainAxisSize: MainAxisSize.min, children: [
+        body: _error == null
+            ? SafeArea(child: LoadingHome(tr('Lade {0} …', [widget.source.name])))
+            : Center(
+          child: Rise(0, child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.cloud_off_rounded, size: 48, color: textDim),
                   const SizedBox(height: 16),
                   Text(tr('Server nicht erreichbar'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
@@ -193,7 +210,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     const SizedBox(width: 10),
                     Pill(tr('Zurück'), onTap: () => Navigator.pop(context)),
                   ]),
-                ]),
+                ])),
         ),
       );
     }
@@ -215,7 +232,9 @@ class _BrowseScreenState extends State<BrowseScreen> {
         appBar: AppBar(
           surfaceTintColor: Colors.transparent,
           titleSpacing: 16,
-          title: Text(tr(_tabInfo[_tab]!.$1), style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: -.5)),
+          title: FxMorph(
+              id: _tab,
+              child: Text(tr(_tabInfo[_tab]!.$1), style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: -.5))),
           actions: [
             ..._actions(phone: true),
             Tap(
@@ -226,11 +245,13 @@ class _BrowseScreenState extends State<BrowseScreen> {
             const SizedBox(width: 8),
           ],
         ),
-        body: SafeArea(top: false, child: _content(_tab)),
+        body: SafeArea(top: false, child: _body()),
         bottomNavigationBar: NavigationBar(
           backgroundColor: surface,
+          surfaceTintColor: Colors.transparent,
           indicatorColor: store.accent.withValues(alpha: .22),
-          height: 64,
+          height: 66,
+          animationDuration: fxMs(420),
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           selectedIndex: tabs.contains(_tab) ? tabs.indexOf(_tab) : tabs.length - 1,
           onDestinationSelected: (i) => setState(() => _tab = tabs[i]),
@@ -255,7 +276,8 @@ class _BrowseScreenState extends State<BrowseScreen> {
           tab: t,
           selected: t == _tab,
           expanded: _navOpen || !tv,
-          autofocus: t == _tab,
+          // Startseite auf dem Fernseher: Fokus gleich auf „Abspielen“, die Leiste verdeckt sonst die Bühne
+          autofocus: t == _tab && !(tv && t == Tab.mine && MineView.featured(widget.source, _lib!).isNotEmpty),
           onSelect: () => setState(() => _tab = t),
         );
     // Seitenleiste liegt über dem Inhalt und klappt darüber auf: der Inhalt behält seine Breite. Vorher
@@ -263,6 +285,25 @@ class _BrowseScreenState extends State<BrowseScreen> {
     // Einstellungen sprangen zwischen Handy- und TV-Ansicht, wobei die Fernbedienung den Fokus verlor.
     final open = _navOpen || !tv;
     final rail = tv ? 84.0 : 228.0;
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(36, 20, 24, 0),
+      child: Row(children: [
+        if (_tab != Tab.mine) ...[
+          FxMorph(
+              id: _tab,
+              child: Text(tr(_tabInfo[_tab]!.$1),
+                  style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: -1))),
+          const SizedBox(width: 14),
+        ],
+        // Lange Namen („IPTV · Großbritannien“) kürzen statt die Zeile zu sprengen
+        Expanded(
+          child: Text(widget.source.name,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: ink(.68), fontSize: 14)),
+        ),
+        if (_tab != Tab.settings) ..._actions(),
+        if (store.get('clock', true)) const Padding(padding: EdgeInsets.only(left: 12), child: Clock()),
+      ]),
+    );
     return PopScope(
       canPop: _navFocus.hasFocus || !tv,
       onPopInvokedWithResult: (didPop, _) {
@@ -273,23 +314,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
         body: SafeArea(child: Stack(children: [
           Positioned.fill(
             left: rail,
+            // Startseite: die Bühne geht bis zum oberen Rand, die Kopfzeile liegt darauf
             child: Column(children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(32, 22, 24, 0),
-                child: Row(children: [
-                  Text(tr(_tabInfo[_tab]!.$1),
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -.8)),
-                  const SizedBox(width: 14),
-                  // Lange Namen („IPTV · Großbritannien“) kürzen statt die Zeile zu sprengen
-                  Expanded(
-                    child: Text(widget.source.name,
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: textDim, fontSize: 14)),
-                  ),
-                  if (_tab != Tab.settings) ..._actions(),
-                  if (store.get('clock', true)) const Padding(padding: EdgeInsets.only(left: 12), child: Clock()),
-                ]),
-              ),
-              Expanded(child: FocusTraversalGroup(child: _content(_tab))),
+              if (_tab != Tab.mine) header,
+              Expanded(child: FxGroup(child: _body(header: header))),
             ]),
           ),
           Positioned(
@@ -305,11 +333,12 @@ class _BrowseScreenState extends State<BrowseScreen> {
                 if (v && tv && !_navNodes[_tab]!.hasPrimaryFocus) _navNodes[_tab]!.requestFocus();
               },
               child: AnimatedContainer(
-                duration: store.anim,
-                curve: Curves.easeOutCubic,
+                duration: fxMs(340),
+                curve: Motion.enter,
                 width: open ? 228 : 84,
                 decoration: BoxDecoration(
-                  color: surface,
+                  // Zugeklappt ruhig im Hintergrund, aufgeklappt eine eigene Ebene
+                  color: tv && !_navOpen ? bg : surface,
                   boxShadow: tv && _navOpen
                       ? [BoxShadow(color: Colors.black.withValues(alpha: isLight ? .15 : .5), blurRadius: 30)]
                       : null,
@@ -321,8 +350,10 @@ class _BrowseScreenState extends State<BrowseScreen> {
                     child: ClipRect(
                       child: OverflowBox(
                         alignment: Alignment.centerLeft,
-                        maxWidth: 220,
-                        child: Padding(padding: const EdgeInsets.only(left: 12), child: Wordmark(compact: !open)),
+                        maxWidth: 260,
+                        child: Padding(
+                            padding: const EdgeInsets.only(left: 12),
+                            child: FittedBox(fit: BoxFit.scaleDown, child: Wordmark(compact: !open))),
                       ),
                     ),
                   ),
@@ -330,13 +361,29 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   // Fernseher haben meist nur 540 logische Pixel Höhe: Bereiche scrollen statt abschneiden
                   Expanded(
                     child: SingleChildScrollView(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        for (final t in navItems)
-                          if (t != Tab.settings) item(t),
+                      child: Stack(children: [
+                        // Markierung gleitet zum gewählten Bereich
+                        if (navItems.indexOf(_tab) case final k when k >= 0 && _tab != Tab.settings)
+                          AnimatedPositioned(
+                            duration: fxMs(480),
+                            curve: Motion.spring,
+                            top: k * _NavItem.extent,
+                            left: 0,
+                            right: 0,
+                            height: _NavItem.height,
+                            child: const _NavMark(),
+                          ),
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          for (final t in navItems)
+                            if (t != Tab.settings) item(t),
+                        ]),
                       ]),
                     ),
                   ),
-                  item(Tab.settings),
+                  Stack(children: [
+                    if (_tab == Tab.settings) const Positioned(left: 0, right: 0, top: 0, height: _NavItem.height, child: _NavMark()),
+                    item(Tab.settings),
+                  ]),
                   _NavItem(
                     icon: Icons.swap_horiz_rounded,
                     label: tr('Server wechseln'),
@@ -353,7 +400,23 @@ class _BrowseScreenState extends State<BrowseScreen> {
   }
 }
 
+/// Fläche hinter dem gewählten Bereich, mit Akzentstrich.
+class _NavMark extends StatelessWidget {
+  const _NavMark();
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(color: ink(.08), borderRadius: BorderRadius.circular(12)),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+              width: 3, height: 20, decoration: BoxDecoration(color: store.accent, borderRadius: BorderRadius.circular(2))),
+        ),
+      );
+}
+
 class _NavItem extends StatelessWidget {
+  static const height = 46.0, extent = height + 4;
   final FocusNode? focusNode;
   final Tab? tab;
   final IconData? icon;
@@ -391,15 +454,21 @@ class _NavItem extends StatelessWidget {
             if (focusNode?.hasPrimaryFocus ?? false) onSelect();
           });
         },
+        radius: 12,
         child: SizedBox(
-          height: 46,
+          height: height,
           child: ClipRect(
             child: OverflowBox(
               alignment: Alignment.centerLeft,
               maxWidth: 200,
               child: Row(children: [
                 const SizedBox(width: 14),
-                Icon(icon ?? _tabInfo[tab]!.$2, size: 22, color: selected ? accent : ink(.7)),
+                AnimatedScale(
+                  scale: selected ? 1.12 : 1,
+                  duration: fxMs(420),
+                  curve: Motion.spring,
+                  child: Icon(icon ?? _tabInfo[tab]!.$2, size: 22, color: selected ? accent : ink(.7)),
+                ),
                 const SizedBox(width: 16),
                 Flexible(
                   child: AnimatedOpacity(
@@ -674,7 +743,7 @@ class _ContentViewState extends State<ContentView> {
     }
     return SizedBox(
       height: 44,
-      child: FocusTraversalGroup(
+      child: FxGroup(
         child: ListView(
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.hardEdge,
@@ -701,13 +770,18 @@ class _ContentViewState extends State<ContentView> {
         ? const Center(child: CircularProgressIndicator())
         : ListenableBuilder(
             listenable: store,
-            builder: (_, _) => MediaGrid(
+            builder: (_, _) => FxSwitch(
+              id: '$_sel$_prefix',
+              order: cats.indexOf(_sel),
+              axis: wide ? Axis.vertical : Axis.horizontal,
+              distance: 20,
+              child: MediaGrid(
               key: PageStorageKey('${widget.kind}$_sel$_prefix'),
               source: widget.source,
               // Favoriten können sich ändern, der Rest wird nur bei Auswahlwechsel neu sortiert
               items: _sel == _fav ? _computeItems() : (_itemsCache ??= _computeItems()),
               empty: _sel == _fav ? tr('Noch keine Favoriten.\nOK lange drücken zum Hinzufügen.') : tr('Keine Einträge'),
-            ),
+            )),
           );
 
     if (!wide) {
@@ -770,7 +844,7 @@ class _ContentViewState extends State<ContentView> {
     return Row(children: [
       SizedBox(
         width: 270,
-        child: FocusTraversalGroup(
+        child: FxGroup(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (_prefixes.isNotEmpty)
               Padding(padding: const EdgeInsets.fromLTRB(20, 12, 8, 0), child: _prefixBar()),
@@ -792,8 +866,12 @@ class _ContentViewState extends State<ContentView> {
           ]),
         ),
       ),
-      Container(width: 1, color: line),
-      Expanded(child: FocusTraversalGroup(child: grid)),
+      Expanded(
+        child: Column(children: [
+          if (widget.kind == Kind.live && LivePreview.enabled(context)) LivePreview(source: widget.source),
+          Expanded(child: FxGroup(child: grid)),
+        ]),
+      ),
     ]);
   }
 }
@@ -828,13 +906,15 @@ class _CategoryRow extends StatelessWidget {
           child: Tap(
             fill: true,
             scale: 1,
-            radius: 8,
+            radius: 10,
             onTap: onTap,
             onLongPress: onLongPress,
             child: AnimatedContainer(
-              duration: store.anim,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              color: selected ? store.accent.withValues(alpha: .14) : Colors.transparent,
+              duration: fxMs(260),
+              curve: Motion.enter,
+              // Gewählt rückt ein Stück ein
+              padding: EdgeInsets.fromLTRB(selected ? 16 : 12, 10, 12, 10),
+              color: selected ? store.accent.withValues(alpha: .16) : Colors.transparent,
               child: Row(children: [
                 if (icon != null) ...[
                   Icon(icon, size: 18, color: selected ? store.accent : ink(.6)),
@@ -911,6 +991,8 @@ class _CategoryPickerState extends State<_CategoryPicker> {
   }
 }
 
+List<String> _normalizeAll(List<String> names) => [for (final n in names) normalize(n)];
+
 /// Für Suche: Kleinbuchstaben, Umlaute vereinfacht, Satzzeichen weg ("Spider-Man" = "spider man").
 String normalize(String s) => s
     .toLowerCase()
@@ -922,41 +1004,69 @@ String normalize(String s) => s
     .trim();
 
 /// Raster aus Postern (Filme/Serien) oder Senderkacheln (Live).
-class MediaGrid extends StatelessWidget {
+class MediaGrid extends StatefulWidget {
   final Source source;
   final List<MediaItem> items;
   final String? empty;
   const MediaGrid({super.key, required this.source, required this.items, this.empty});
 
   @override
+  State<MediaGrid> createState() => _MediaGridState();
+}
+
+class _MediaGridState extends State<MediaGrid> {
+  final _born = Born();
+
+  @override
   Widget build(BuildContext context) {
+    final MediaGrid(:source, :items, :empty) = widget;
     if (items.isEmpty) {
-      return Center(child: Text(empty ?? tr('Keine Einträge'), textAlign: TextAlign.center, style: TextStyle(color: textDim, fontSize: 15)));
+      return Center(
+        child: Rise(0,
+            child: Text(empty ?? tr('Keine Einträge'),
+                textAlign: TextAlign.center, style: TextStyle(color: textDim, fontSize: 15))),
+      );
     }
     final live = items.first.kind == Kind.live;
     final s = store.tileScale * (formFactor(context) == Ff.phone ? .8 : 1);
     final listMode = live && store.get('liveAsList', false);
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 16, 24, 32),
-      clipBehavior: Clip.hardEdge,
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: listMode ? 520 : (live ? 210 : 160) * s,
-        childAspectRatio: listMode ? 6 : (live ? 1.05 : .53),
-        crossAxisSpacing: 16,
-        mainAxisSpacing: listMode ? 10 : 18,
-      ),
-      itemCount: items.length,
-      itemBuilder: (c, i) => MediaTile(
-        source: source,
-        item: items[i],
-        listMode: listMode,
-        onTap: () => openItem(c, source, items[i], siblings: live ? items : null),
-      ),
-    );
+    const pad = EdgeInsets.fromLTRB(20, 16, 24, 32);
+    const gap = 16.0;
+    return LayoutBuilder(builder: (context, box) {
+      // Kachelhöhe aus Breite plus Text: bei großer Schrift läuft nichts über
+      final maxW = listMode ? 520.0 : (live ? 210 : 168) * s;
+      final room = math.max(1.0, box.maxWidth - pad.horizontal);
+      final cols = math.max(1, (room / (maxW + gap)).ceil());
+      final w = (room - gap * (cols - 1)) / cols;
+      final scaler = MediaQuery.textScalerOf(context);
+      return GridView.builder(
+        padding: pad,
+        clipBehavior: Clip.hardEdge,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          mainAxisExtent: listMode ? 52 + scaler.scale(18) : (live ? w * .62 + 24 + scaler.scale(36) : w * 1.5 + posterText(context)),
+          crossAxisSpacing: gap,
+          mainAxisSpacing: listMode ? 10 : 18,
+        ),
+        itemCount: items.length,
+        itemBuilder: (c, i) => Rise(
+          // Schräg von oben links: Spalte und Reihe zählen beide
+          i ~/ cols * 2 + i % cols,
+          still: _born.still(i, cols * 4),
+          distance: 24,
+          child: MediaTile(
+            source: source,
+            item: items[i],
+            listMode: listMode,
+            onTap: () => openItem(c, source, items[i], siblings: live ? items : null),
+          ),
+        ),
+      );
+    });
   }
 }
 
-class MediaTile extends StatelessWidget {
+class MediaTile extends StatefulWidget {
   final Source source;
   final MediaItem item;
   final VoidCallback onTap;
@@ -975,25 +1085,41 @@ class MediaTile extends StatelessWidget {
   });
 
   @override
+  State<MediaTile> createState() => _MediaTileState();
+}
+
+class _MediaTileState extends State<MediaTile> {
+  final _tag = Object(); // Poster fliegt in die Detailseite
+  bool _focus = false;
+
+  @override
   Widget build(BuildContext context) {
+    final MediaTile(:source, :item, :listMode, :caption) = widget;
     final fav = store.isFav(source, item);
-    final p = progress ?? (item.kind == Kind.movie ? store.progressOf(item.url) : 0);
-    final badge = fav
-        ? Positioned(top: 6, right: 6, child: Icon(Icons.bookmark_rounded, size: 18, color: store.accent))
-        : null;
-    final bar = p > 0
-        ? Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: LinearProgressIndicator(value: p, minHeight: 3, color: store.accent, backgroundColor: Colors.black54),
-          )
-        : null;
+    final p = widget.progress ?? (item.kind == Kind.movie ? store.progressOf(item.url) : 0.0);
+    final badge = Positioned(
+      top: 7,
+      right: 7,
+      child: AnimatedScale(
+        scale: fav ? 1 : 0,
+        duration: fxMs(420),
+        curve: fav ? Motion.spring : Curves.easeIn,
+        child: Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(color: Colors.black.withValues(alpha: .62), shape: BoxShape.circle),
+          child: Icon(Icons.bookmark_rounded, size: 15, color: store.accent),
+        ),
+      ),
+    );
 
     if (item.kind == Kind.live) {
       return Tap(
-        onTap: onTap,
+        onTap: widget.onTap,
         onLongPress: () => toggleFav(context, source, item),
+        onFocus: (v) {
+          if (v) LivePreview.focus(item);
+        },
+        radius: 14,
         scale: listMode ? 1.02 : 1.06,
         child: Container(
           color: surface,
@@ -1007,18 +1133,18 @@ class MediaTile extends StatelessWidget {
                   Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                         child: Artwork(item.logo, item.name, fit: BoxFit.contain, width: 170),
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 11),
                       child: Column(children: [
                         Text(caption ?? item.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                         // Aktuelle Sendung aus dem Programmführer
                         ListenableBuilder(
                           listenable: epg,
@@ -1034,9 +1160,12 @@ class MediaTile extends StatelessWidget {
                                           overflow: TextOverflow.ellipsis,
                                           textAlign: TextAlign.center,
                                           style: TextStyle(fontSize: 11.5, color: textDim)),
-                                      const SizedBox(height: 4),
-                                      LinearProgressIndicator(
-                                          value: now.progress, minHeight: 2, color: store.accent, backgroundColor: ink(.12)),
+                                      const SizedBox(height: 5),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(2),
+                                        child: LinearProgressIndicator(
+                                            value: now.progress, minHeight: 2.5, color: store.accent, backgroundColor: ink(.12)),
+                                      ),
                                     ]),
                                   );
                           },
@@ -1044,7 +1173,7 @@ class MediaTile extends StatelessWidget {
                       ]),
                     ),
                   ]),
-                  ?badge,
+                  badge,
                 ]),
         ),
       );
@@ -1059,157 +1188,48 @@ class MediaTile extends StatelessWidget {
       AspectRatio(
         aspectRatio: 2 / 3,
         child: Tap(
-          onTap: onTap,
+          onTap: () {
+            PosterTag.next = _tag;
+            widget.onTap();
+            PosterTag.next = null;
+          },
           onLongPress: () => toggleFav(context, source, item),
+          onFocus: (v) => setState(() => _focus = v),
+          radius: 12,
           scale: 1.07,
-          child: Stack(fit: StackFit.expand, children: [Artwork(item.logo, item.name), ?badge, ?bar]),
+          child: Stack(fit: StackFit.expand, children: [
+            Hero(tag: _tag, child: Artwork(item.logo, item.name, width: 240)),
+            badge,
+            if (p > 0)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(value: p, minHeight: 4, color: store.accent, backgroundColor: Colors.black54),
+                ),
+              ),
+          ]),
         ),
       ),
-      SizedBox(height: 8),
-      Text(caption ?? item.name,
-          maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, height: 1.25)),
-      if (meta.isNotEmpty) Text(meta, style: TextStyle(fontSize: 11.5, color: textDim)),
+      const SizedBox(height: 10),
+      // Titel tritt zurück, bis die Kachel gewählt ist: das Bild führt
+      AnimatedDefaultTextStyle(
+        duration: fxMs(220),
+        style: DefaultTextStyle.of(context)
+            .style
+            .copyWith(fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.25, color: ink(_focus ? 1 : .82)),
+        child: Text(caption ?? item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ),
+      if (meta.isNotEmpty) Text(meta, maxLines: 1, style: TextStyle(fontSize: 12, color: textDim)),
     ]);
   }
 }
 
-// ---------------- Meine Liste: Weiterschauen + Favoriten ----------------
-
-Widget get _emptyMine => Text(tr('Hier erscheinen Favoriten und zuletzt Gesehenes.\nOK lange drücken fügt Favoriten hinzu.'),
-    textAlign: TextAlign.center, style: TextStyle(color: textDim, fontSize: 15));
-
-class MineView extends StatelessWidget {
-  final Source source;
-  final Library lib;
-  const MineView({super.key, required this.source, required this.lib});
-
-  static final _topCache = Expando<Map<String, List<MediaItem>>>();
-
-  /// Neueste (falls Datum bekannt) bzw. am besten bewertete Einträge, ohne Erwachsenen-Kategorien.
-  /// Zwischengespeichert je Bibliothek: sonst wird bei jeder Store-Änderung (auch alle 15 s beim
-  /// Speichern des Fortschritts) die ganze Film-Liste neu sortiert.
-  List<MediaItem> _top(Kind k, {bool rating = false}) =>
-      (_topCache[lib] ??= {})['${k.index}|$rating|${store.hideAdult}'] ??= _computeTop(k, rating: rating);
-
-  List<MediaItem> _computeTop(Kind k, {bool rating = false}) {
-    final l = lib.of(k).where((m) => !store.hideAdult || !isAdult(m.group)).toList();
-    if (rating) {
-      double r(MediaItem m) => double.tryParse(m.rating ?? '') ?? 0;
-      l.sort((a, b) => r(b).compareTo(r(a)));
-      return r(l.firstOrNull ?? const MediaItem(id: '', name: '', kind: Kind.movie, group: '')) > 0 ? l.take(30).toList() : [];
-    }
-    if (l.any((m) => m.added > 0)) l.sort((a, b) => b.added.compareTo(a.added));
-    return l.take(30).toList();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final recent = store.recent(source).take(30).toList();
-          final rows = <(String, Kind, List<Widget>)>[
-            (
-              tr('Weiterschauen'),
-              Kind.movie,
-              [
-                for (final e in recent)
-                  _sized(
-                    Kind.movie,
-                    MediaTile(
-                      source: source,
-                      item: MediaItem.fromJson(e.value['item']),
-                      caption: e.value['title'],
-                      progress: store.progressOf(e.key),
-                      onTap: () => resumeFromHistory(
-                          context, source, e.key, e.value['title'], MediaItem.fromJson(e.value['item'])),
-                    ),
-                  ),
-              ]
-            ),
-            for (final (title, k, rating) in [
-              (tr('Neu: Filme'), Kind.movie, false),
-              (tr('Neu: Serien'), Kind.series, false),
-              (tr('Top bewertet'), Kind.movie, true),
-            ])
-              (
-                title,
-                k,
-                [
-                  for (final m in _top(k, rating: rating))
-                    _sized(k, MediaTile(source: source, item: m, onTap: () => openItem(context, source, m))),
-                ]
-              ),
-            (
-              tr('Zuletzt gesehene Sender'),
-              Kind.live,
-              [
-                for (final m in store.recentLive(source))
-                  _sized(Kind.live, MediaTile(source: source, item: m, onTap: () => openItem(context, source, m, siblings: store.recentLive(source)))),
-              ]
-            ),
-            for (final k in Kind.values)
-              (
-                tr('Favoriten · {0}', [{Kind.live: tr('Live'), Kind.movie: tr('Filme'), Kind.series: tr('Serien')}[k]]),
-                k,
-                [
-                  for (final m in store.favsOf(source, k))
-                    _sized(
-                        k,
-                        MediaTile(
-                            source: source,
-                            item: m,
-                            onTap: () =>
-                                openItem(context, source, m, siblings: k == Kind.live ? store.favsOf(source, k) : null))),
-                ]
-              ),
-          ].where((r) => r.$3.isNotEmpty).toList();
-
-          final dl = Padding(
-            padding: const EdgeInsets.only(top: 12, right: 20),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Pill(tr('Downloads · {0}', [downloads.items.length]),
-                  icon: Icons.download_rounded,
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadsScreen()))),
-            ),
-          );
-          if (rows.isEmpty) {
-            if (!isWide(context)) return ListView(padding: const EdgeInsets.only(left: 24), children: [dl, const SizedBox(height: 120), _emptyMine]);
-            return Center(child: _emptyMine);
-          }
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 0, 32),
-            children: [
-              if (!isWide(context)) dl,
-              for (final (title, kind, tiles) in rows) ...[
-                SectionTitle(title,
-                    trailing: title == tr('Weiterschauen')
-                        ? Padding(
-                            padding: const EdgeInsets.only(right: 20),
-                            child: Pill(tr('Verlauf löschen'), icon: Icons.delete_outline, onTap: store.clearHistory),
-                          )
-                        : null),
-                SizedBox(
-                  height: kind == Kind.live ? 176 : 296,
-                  child: FocusTraversalGroup(
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      clipBehavior: Clip.none,
-                      padding: const EdgeInsets.only(right: 24, top: 6),
-                      itemCount: tiles.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 16),
-                      itemBuilder: (_, i) => tiles[i],
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
-      );
-
-  Widget _sized(Kind k, Widget child) =>
-      SizedBox(width: k == Kind.live ? 200 : 140, height: k == Kind.live ? 170 : 290, child: child);
+/// Gibt der Detailseite mit, aus welcher Kachel sie geöffnet wurde (dasselbe Poster kann in mehreren Reihen stehen).
+abstract final class PosterTag {
+  static Object? next;
 }
 
 // ---------------- Suche ----------------
@@ -1230,18 +1250,29 @@ class _SearchViewState extends State<SearchView> {
   Kind? _only; // Filter: nur Live/Filme/Serien
   Map<Kind, List<MediaItem>> _results = {};
   bool _remoteBusy = false;
-  // Namen einmal normalisieren statt bei jedem Tastendruck
-  late final Map<Kind, List<(String, MediaItem)>> _index = {
-    for (final k in Kind.values)
-      k: [
-        for (final m in widget.lib.of(k))
-          if (!store.hideAdult || !isAdult(m.group)) (normalize(m.name), m),
-      ],
-  };
+  int _runId = 0;
+  // Namen einmal normalisieren statt bei jedem Tastendruck. Große Listen im Hintergrund: bei 100 000 Filmen
+  // fror sonst der erste Tastendruck die Oberfläche für Sekunden ein (TV-Boxen)
+  late final Future<Map<Kind, List<(String, MediaItem)>>> _index = () async {
+    final items = {
+      for (final k in Kind.values)
+        k: [
+          for (final m in widget.lib.of(k))
+            if (!store.hideAdult || !isAdult(m.group)) m,
+        ],
+    };
+    final names = [for (final l in items.values) for (final m in l) m.name];
+    final norm = names.length < 3000 ? _normalizeAll(names) : await compute(_normalizeAll, names);
+    var i = 0;
+    return {
+      for (final e in items.entries) e.key: [for (final m in e.value) (norm[i++], m)],
+    };
+  }();
 
   @override
   void initState() {
     super.initState();
+    _index.ignore(); // schon beim Öffnen der Suche anstoßen
     // TV: Fokus erst aufs Feld legen; Tastatur öffnet sich mit OK
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && formFactor(context) != Ff.tv) _field.requestFocus();
@@ -1269,7 +1300,8 @@ class _SearchViewState extends State<SearchView> {
     _debounce = Timer(const Duration(milliseconds: 200), () => _run(q));
   }
 
-  void _run(String q) {
+  Future<void> _run(String q) async {
+    final id = ++_runId;
     final n = normalize(q);
     if (n.isEmpty) {
       return setState(() {
@@ -1277,11 +1309,14 @@ class _SearchViewState extends State<SearchView> {
         _remoteBusy = false;
       });
     }
+    final index = await _index;
+    // Inzwischen weitergetippt: die neuere Suche gilt
+    if (!mounted || id != _runId) return;
     final words = n.split(' ');
     final res = <Kind, List<MediaItem>>{};
     for (final k in Kind.values) {
       final starts = <MediaItem>[], contains = <MediaItem>[];
-      for (final (name, m) in _index[k]!) {
+      for (final (name, m) in index[k]!) {
         if (!words.every(name.contains)) continue;
         (name.startsWith(n) ? starts : contains).add(m);
         if (starts.length + contains.length >= 300) break;
@@ -1375,28 +1410,17 @@ class _SearchViewState extends State<SearchView> {
                         children: [
                           for (final e in sections) ...[
                             SectionTitle('${_names[e.key]} (${e.value.length})'),
-                            SizedBox(
-                              height: e.key == Kind.live ? 176 : 296,
-                              child: FocusTraversalGroup(
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  clipBehavior: Clip.none,
-                                  padding: const EdgeInsets.only(right: 24, top: 6),
-                                  itemCount: e.value.length,
-                                  separatorBuilder: (_, _) => const SizedBox(width: 16),
-                                  itemBuilder: (c, i) => SizedBox(
-                                    width: e.key == Kind.live ? 200 : 140,
-                                    height: e.key == Kind.live ? 170 : 290,
-                                    child: MediaTile(
-                                      source: widget.source,
-                                      item: e.value[i],
-                                      onTap: () {
-                                        _remember(_ctrl.text);
-                                        openItem(c, widget.source, e.value[i], siblings: e.key == Kind.live ? e.value : null);
-                                      },
-                                    ),
-                                  ),
-                                ),
+                            MediaRow(
+                              key: ValueKey(e.key),
+                              count: e.value.length,
+                              kind: e.key,
+                              builder: (c, i) => MediaTile(
+                                source: widget.source,
+                                item: e.value[i],
+                                onTap: () {
+                                  _remember(_ctrl.text);
+                                  openItem(c, widget.source, e.value[i], siblings: e.key == Kind.live ? e.value : null);
+                                },
                               ),
                             ),
                           ],
@@ -1455,7 +1479,7 @@ class MoreView extends StatelessWidget {
               () => onTab(Tab.downloads)),
           _item(context, Icons.translate_rounded, tr('Sprache'), languages[store.get('lang', 'system')], () async {
             final l = await pick(context, tr('Sprache'), Map<String, String>.from(languages), current: store.get('lang', 'system'));
-            if (l != null) store.set('lang', l);
+            if (l != null) setLang(l);
           }),
           _item(context, Icons.palette_outlined, tr('Akzentfarbe'), hexColor(store.accent),
               () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),

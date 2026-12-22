@@ -41,6 +41,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
   @UnstableApi @Nullable protected DefaultTrackSelector trackSelector;
 
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
+  private final FirstFrameWatchdog watchdog;
   private boolean isDisposed = false;
 
   /** A closure-compatible signature since {@link java.util.function.Supplier} is API level 24. */
@@ -86,6 +87,8 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
     exoPlayerEventListener = createExoPlayerEventListener(exoPlayer, surfaceProducer);
     exoPlayer.addListener(exoPlayerEventListener);
     setAudioAttributes(exoPlayer, options.mixWithOthers);
+    watchdog = new FirstFrameWatchdog(exoPlayer, events, mainHandler);
+    watchdog.start();
   }
 
   public void setDisposeHandler(@Nullable DisposeHandler handler) {
@@ -460,6 +463,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
 
   public void dispose() {
     isDisposed = true;
+    watchdog.stop();
     mainHandler.removeCallbacksAndMessages(null);
     if (disposeHandler != null) {
       disposeHandler.onDispose();

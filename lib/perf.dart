@@ -57,9 +57,10 @@ class Perf {
     SchedulerBinding.instance.addTimingsCallback(_onTimings);
   }
 
-  /// TV-Boxen und alte Handys: unter 3 GB RAM, Android-„Low RAM“ oder weniger als 4 Kerne.
+  /// TV-Boxen und alte Handys: unter 2,5 GB RAM, Android-„Low RAM“ oder weniger als 4 Kerne. Geräte mit 3 GB
+  /// (Nvidia Shield TV Pro meldet knapp 2,9) gelten als stark; ruckelt es doch, stuft [_onTimings] herunter.
   static bool weak({required bool lowRam, required int ramMb, required int cores}) =>
-      lowRam || (ramMb > 0 && ramMb < 3000) || (cores > 0 && cores < 4);
+      lowRam || (ramMb > 0 && ramMb < 2500) || (cores > 0 && cores < 4);
 
   static final _stamps = <int>[];
 
