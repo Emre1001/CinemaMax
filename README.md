@@ -28,6 +28,9 @@ M3U, Xtream Codes, Stalker und freie IPTV-Sender in einer App. Ohne Werbung, ohn
 
 ## 🆕 Neu in 1.8.0
 
+> [!IMPORTANT]
+> **Android: einmal neu installieren.** 1.8.0 hat einen neuen Signaturschlüssel und lässt sich nicht über 1.7.5 oder älter installieren. Vorher unter Einstellungen › Speicher & Sicherung „Sicherung kopieren“ wählen und den Text in einer Notiz ablegen (er enthält Zugangsdaten), dann die alte App deinstallieren, die neue APK installieren und den Text über „Sicherung einfügen“ zurückholen.
+
 - **Neues Aussehen**: Startseite mit großer Bühne und Szenenbild, „Weiterschauen“ als Karten mit Restzeit, größere Poster, neue Detailseite mit „Mehr aus dieser Kategorie“, Startbildschirm mit „Weiter mit …“
 - **Mehr Bewegung**: Poster fliegen in die Detailseite, Dialoge wachsen aus dem gedrückten Knopf, Hell/Dunkel wechselt als Kreis, Bereiche gleiten in Laufrichtung, Player-Leisten schieben sich herein („Animationen reduzieren“ und der Leistungsmodus gelten überall)
 - **4K auf TV-Boxen**: der Decoder startet erst auf der echten Bildfläche; bleibt das Bild schwarz, öffnet die App ihn neu und wechselt danach selbst den Wiedergabeweg. Dolby Vision Profil 7 läuft als HDR10
