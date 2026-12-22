@@ -158,17 +158,25 @@ class _AppState extends State<App> with WidgetsBindingObserver {
       ),
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
-      dialogTheme: DialogThemeData(backgroundColor: surface),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: surface2,
         contentTextStyle: TextStyle(color: fg),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surface2,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: _accent!, width: 2),
         ),
       ),
@@ -193,7 +201,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
       // Statusleiste: dunkle Symbole auf hellem Hintergrund
       builder: (_, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: isLight ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light,
-        child: ColoredBox(color: bg, child: child),
+        child: FxReveal(child: ColoredBox(color: bg, child: child)),
       ),
       scrollBehavior: const MaterialScrollBehavior().copyWith(
         dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad},

@@ -178,10 +178,18 @@ class Downloads extends ChangeNotifier {
     if (d == null) return;
     if (_active == d) _abortActive();
     _clients.remove(url)?.close();
-    final f = File(d.file);
-    if (await f.exists()) await f.delete();
     _save();
     _next();
+    // Windows sperrt die Datei, bis der abgebrochene Lauf (oder der Player) sie geschlossen hat: kurz warten
+    final f = File(d.file);
+    for (var i = 0; i < 10; i++) {
+      try {
+        if (await f.exists()) await f.delete();
+        return;
+      } on FileSystemException {
+        await Future.delayed(const Duration(milliseconds: 300));
+      }
+    }
   }
 
   Future<void> removeAll() async {

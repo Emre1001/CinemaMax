@@ -8,6 +8,7 @@ import '../i18n.dart';
 import '../models.dart';
 import '../tv_link.dart';
 import 'common.dart';
+import 'motion.dart';
 
 /// Wie lange ein angezeigter Code gilt.
 const _validFor = Duration(minutes: 15);
@@ -53,7 +54,7 @@ typedef Received = ({TvLink link, Map<String, Object?> data});
 
 /// Fernseher/Empfänger: QR und Code zeigen, bis Daten ankommen. null = abgebrochen.
 Future<Received?> receiveServer(BuildContext context) =>
-    showDialog<Received>(context: context, builder: (_) => const _ReceiveDialog());
+    fxDialog<Received>(context: context, builder: (_) => const _ReceiveDialog());
 
 class _ReceiveDialog extends StatefulWidget {
   const _ReceiveDialog();
@@ -184,7 +185,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
 
 /// Gespeicherten Server an ein anderes Gerät schicken (Code vom Fernseher eingeben).
 Future<void> sendServer(BuildContext context, Source s) =>
-    showDialog(context: context, builder: (_) => _SendDialog(s));
+    fxDialog(context: context, builder: (_) => _SendDialog(s));
 
 /// Nachricht mit den Zugangsdaten einer Quelle (gleiches Format wie die Webseite).
 Map<String, Object?> serverMessage(Source s) => {

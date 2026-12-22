@@ -236,6 +236,7 @@ class Repo {
 
   static Future<Library> _fetch(Source s, File f) async {
     String? epg;
+    var complete = true;
     final items = switch (s.type) {
       SourceType.m3u || SourceType.iptv => await () async {
           final text = await _get(s.url);
@@ -244,14 +245,38 @@ class Repo {
           if (items.values.every((l) => l.isEmpty)) throw const FormatException('Keine Einträge in der Playlist');
           return items;
         }(),
-      SourceType.xtream => await _loadXtream(s),
+      SourceType.xtream => await () async {
+          final (items, failed) = await _loadXtream(s);
+          if (failed.isEmpty) return items;
+          // Eine Liste kam nicht an (Server überlastet): bisherigen Stand behalten statt den Bereich zu leeren
+          final old = _mem[s.id]?.items ?? await _oldItems(f);
+          final same = old.values.expand((l) => l).any((m) => m.url?.startsWith('${s.host}/') ?? false);
+          for (final k in failed) {
+            final before = same ? old[k] ?? const <MediaItem>[] : const <MediaItem>[];
+            if (before.isNotEmpty) {
+              items[k] = before;
+            } else {
+              complete = false;
+            }
+          }
+          return items;
+        }(),
       SourceType.stalker => throw StateError('unreachable'),
     };
     if (s.type == SourceType.xtream) epg = _api(s).replaceFirst('player_api.php', 'xmltv.php');
     // Kodieren und Schreiben im Isolate; nicht darauf warten: die Liste ist schon da
     final lib = _mem[s.id] = Library(items, epgUrl: epg);
-    compute(_writeCache, (f.path, items, epg)).catchError((_) {});
+    // Unvollständig: nicht speichern, sonst fehlte der Bereich bis zum Ablauf des Caches
+    if (complete) compute(_writeCache, (f.path, items, epg)).catchError((_) {});
     return lib;
+  }
+
+  static Future<Map<Kind, List<MediaItem>>> _oldItems(File f) async {
+    try {
+      return await f.exists() ? (await compute(_readCache, f.path)).$1 : const {};
+    } catch (_) {
+      return const {};
+    }
   }
 
   static Future<void> clearCache() async {
@@ -532,6 +557,8 @@ class Repo {
       throw const FormatException('Login fehlgeschlagen');
     }
     final info = Map<String, dynamic>.from(j['user_info']);
+    final offset = serverOffset(j['server_info']);
+    if (offset != null) _serverOffset[s.id] = offset;
     final status = '${info['status'] ?? ''}';
     if (const {'expired', 'banned', 'disabled'}.contains(status.toLowerCase())) {
       throw StateError(tr('Der Zugang ist nicht aktiv (Status: {0}). Beim Anbieter nachfragen.', [status]));
@@ -539,18 +566,19 @@ class Repo {
     return info;
   }
 
-  static Future<Map<Kind, List<MediaItem>>> _loadXtream(Source s) async {
+  /// Inhalte und die Arten, deren Liste (oder Kategorien) nicht geladen werden konnte.
+  static Future<(Map<Kind, List<MediaItem>>, List<Kind>)> _loadXtream(Source s) async {
     // Je Art Kategorien + Liste gleichzeitig, Arten nacheinander: viele Server sperren bei zu vielen
     // gleichzeitigen Anfragen (Flood-Schutz). Fehlschlag einmal wiederholen.
     Future<String> get(String a) => _get(_api(s, a)).catchError(
-        (_) => Future.delayed(const Duration(seconds: 1), () => _get(_api(s, a))).catchError((_) => '[]'));
+        (_) => Future.delayed(const Duration(seconds: 1), () => _get(_api(s, a))).catchError((_) => ''));
     final r = <String>[];
     for (final kind in ['live', 'vod', 'series']) {
       r.addAll(await Future.wait([get('get_${kind}_categories'), get(kind == 'series' ? 'get_series' : 'get_${kind}_streams')]));
     }
     final items = await compute(_buildXtream, (r, _path(s, 'live'), _path(s, 'movie'), store.liveFormat));
     if (items.values.every((l) => l.isEmpty)) throw const FormatException('Server liefert keine Inhalte');
-    return items;
+    return (items, [for (final k in Kind.values) if (r[k.index * 2].isEmpty || r[k.index * 2 + 1].isEmpty) k]);
   }
 
   static Future<List<Episode>> xtreamEpisodes(Source s, String seriesId) =>
@@ -595,8 +623,33 @@ class Repo {
   static Future<String> _seriesInfo(Source s, String id) =>
       _cached('series|${s.id}|$id', const Duration(minutes: 30), () => _get('${_api(s, 'get_series_info')}&series_id=$id'));
 
+  static final _serverOffset = <String, Duration>{};
+
+  /// Zeitverschiebung des Servers zu UTC aus seiner Uhr („time_now“ in Ortszeit, „timestamp_now“ in UTC).
+  @visibleForTesting
+  static Duration? serverOffset(Object? info) {
+    if (info is! Map) return null;
+    final local = DateTime.tryParse('${'${info['time_now']}'.trim().replaceFirst(' ', 'T')}Z');
+    final unix = int.tryParse('${info['timestamp_now']}');
+    if (local == null || unix == null) return null;
+    // Auf Viertelstunden runden: beide Werte entstehen nicht immer in derselben Sekunde
+    final minutes = (local.millisecondsSinceEpoch / 1000 - unix) / 60;
+    return minutes.abs() > 15 * 60 ? null : Duration(minutes: (minutes / 15).round() * 15);
+  }
+
+  /// Rückschau-Link mit der Uhrzeit des Servers (steht er in einer anderen Zeitzone, lief sonst die falsche Sendung).
+  static Future<String> catchupLink(Source s, MediaItem ch, DateTime start, DateTime stop) async {
+    if (!_serverOffset.containsKey(s.id)) {
+      try {
+        await xtreamAccount(s, fresh: true).timeout(const Duration(seconds: 6));
+      } catch (_) {/* unbekannt: Ortszeit des Geräts */}
+    }
+    return catchupUrl(s, ch, start, stop, offset: _serverOffset[s.id]);
+  }
+
   /// Catch-up (Xtream timeshift): vergangene Sendung eines Rückschau-Senders.
-  static String catchupUrl(Source s, MediaItem ch, DateTime start, DateTime stop) {
+  static String catchupUrl(Source s, MediaItem ch, DateTime start, DateTime stop, {Duration? offset}) {
+    if (offset != null) (start, stop) = (start.toUtc().add(offset), stop.toUtc().add(offset));
     String two(int v) => '$v'.padLeft(2, '0');
     final t = '${start.year}-${two(start.month)}-${two(start.day)}:${two(start.hour)}-${two(start.minute)}';
     final minutes = stop.difference(start).inMinutes.clamp(1, 24 * 60);

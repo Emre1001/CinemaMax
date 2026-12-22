@@ -393,21 +393,25 @@ class _SettingsBodyState extends State<SettingsBody> {
                     skipTraversal: true,
                     onFocusChange: _enterCats,
                     onKeyEvent: (_, e) => _jump(e, LogicalKeyboardKey.arrowRight, () => _first),
-                    child: FocusTraversalGroup(child: _catList(context, narrow: false)),
+                    child: FxGroup(child: _catList(context, narrow: false)),
                   ),
                 ),
               ]),
             ),
-            VerticalDivider(width: 1, color: ink(.1)),
             Expanded(
               child: Focus(
                 canRequestFocus: false,
                 skipTraversal: true,
                 onKeyEvent: (_, e) => _jump(e, LogicalKeyboardKey.arrowLeft, () => _catNodes[_sel]),
-                child: FocusTraversalGroup(
-                  child: found == null
-                      ? _CatBody(_cats[_sel], first: _first, key: ValueKey(_sel))
-                      : _CatBody(found, first: _first, reset: false, key: const ValueKey('suche')),
+                child: FxGroup(
+                  child: FxSwitch(
+                    id: found == null ? _sel : 'suche',
+                    order: _sel,
+                    axis: Axis.vertical,
+                    child: found == null
+                        ? _CatBody(_cats[_sel], first: _first, key: ValueKey(_sel))
+                        : _CatBody(found, first: _first, reset: false, key: const ValueKey('suche')),
+                  ),
                 ),
               ),
             ),
@@ -431,11 +435,13 @@ class _SettingsBodyState extends State<SettingsBody> {
                 onTap: narrow
                     ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => _CatPage(c)))
                     : () => setState(() => _sel = i),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: AnimatedContainer(
+                  duration: fxMs(280),
+                  curve: Motion.enter,
+                  padding: EdgeInsets.fromLTRB(!narrow && _sel == i ? 18 : 14, 12, 14, 12),
                   decoration: BoxDecoration(
-                    color: !narrow && _sel == i ? ink(.07) : null,
-                    borderRadius: BorderRadius.circular(10),
+                    color: ink(!narrow && _sel == i ? .08 : 0),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(children: [
                     Container(
@@ -576,7 +582,7 @@ class _CatBody extends StatelessWidget {
 
 Future<String?> _askPin(BuildContext c, String title) {
   final ctrl = TextEditingController();
-  return showDialog<String>(
+  return fxDialog<String>(
     context: c,
     builder: (c) => AlertDialog(
       title: Text(title),
@@ -618,11 +624,13 @@ Future<void> _change(BuildContext c, _Opt o) async {
               : Container(width: 18, height: 18, decoration: BoxDecoration(color: Color(k as int), shape: BoxShape.circle))
           : null);
   if (v == -1 && c.mounted) {
-    final col = await showDialog<Color>(context: c, builder: (_) => ColorPickerDialog(initial: store.accent));
+    final col = await fxDialog<Color>(context: c, builder: (_) => ColorPickerDialog(initial: store.accent));
     if (col != null) store.set('accent', col.toARGB32());
     return;
   }
   if (v != null && v != cur) {
+    if (o.key == 'theme') return setTheme(v as String);
+    if (o.key == 'lang') return setLang(v as String);
     store.set(o.key, v);
     // Xtream-Senderlinks enthalten das Format (.ts/.m3u8) und liegen im Listen-Cache: neu laden lassen
     if (o.key == 'liveFormat') await Repo.clearCache();
@@ -722,7 +730,8 @@ Widget _row(BuildContext c, String label, String? hint,
               Container(width: 14, height: 14, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
               const SizedBox(width: 10),
             ],
-            if (value != null) Text(value, style: TextStyle(color: ink(.7), fontSize: 14)),
+            if (value != null)
+              FxMorph(id: value, alignment: Alignment.centerRight, child: Text(value, style: TextStyle(color: ink(.7), fontSize: 14))),
             if (toggle != null)
               ExcludeFocus(child: IgnorePointer(child: Switch(value: toggle, onChanged: (_) {}))),
           ]),

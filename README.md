@@ -26,6 +26,13 @@ M3U, Xtream Codes, Stalker und freie IPTV-Sender in einer App. Ohne Werbung, ohn
 
 ---
 
+## 🆕 Neu in 1.8.0
+
+- **Neues Aussehen**: Startseite mit großer Bühne und Szenenbild, „Weiterschauen“ als Karten mit Restzeit, größere Poster, neue Detailseite mit „Mehr aus dieser Kategorie“, Startbildschirm mit „Weiter mit …“
+- **Mehr Bewegung**: Poster fliegen in die Detailseite, Dialoge wachsen aus dem gedrückten Knopf, Hell/Dunkel wechselt als Kreis, Bereiche gleiten in Laufrichtung, Player-Leisten schieben sich herein („Animationen reduzieren“ und der Leistungsmodus gelten überall)
+- **4K auf TV-Boxen**: der Decoder startet erst auf der echten Bildfläche; bleibt das Bild schwarz, öffnet die App ihn neu und wechselt danach selbst den Wiedergabeweg. Dolby Vision Profil 7 läuft als HDR10
+- **Fehlerfixes**: fällt beim Aktualisieren eine Liste aus, bleiben ihre alten Einträge; Rückschau nutzt die Zeitzone des Servers; Löschen von Downloads unter Windows; schnellere „Jetzt läuft“-Anzeige
+
 ## 🛠️ Fehlerfix in 1.7.5
 
 - **Linux**: die App wird wieder im ganzen Fenster gezeichnet (1.7.4 zeigte sie nur im unteren linken Viertel)
