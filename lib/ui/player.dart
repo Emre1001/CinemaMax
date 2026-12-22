@@ -95,6 +95,7 @@ class PlayerScreen extends StatefulWidget {
   final String? engine; // 'exo'/'mpv' nur für diese Wiedergabe, null = Einstellung
   final Engine? handoff; // Player der Live-Vorschau, der list[index] schon spielt: weiterverwenden
   final bool grow; // wächst aus der Live-Vorschau: Bedienleiste erst danach zeigen
+  final Future<void>? after; // vorheriger Player gibt gerade Decoder und Verbindung frei: so lange warten
 
   const PlayerScreen({
     super.key,
@@ -105,6 +106,7 @@ class PlayerScreen extends StatefulWidget {
     this.engine,
     this.handoff,
     this.grow = false,
+    this.after,
   });
 
   /// Routenname, damit externe Links einen laufenden Player ersetzen können.
@@ -178,12 +180,14 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   late final Engine _e = widget.handoff ??
       Engine.create(widget.list[widget.index].url, widget.engine ?? downloads.engineFor(widget.list[widget.index].url));
   bool _leaving = false;
+  bool _released = false; // Player schon freigegeben (Wechsel zum anderen Player)
   final _root = FocusNode(debugLabel: 'player');
   final _playBtn = FocusNode(debugLabel: 'play');
   final _errorBtn = FocusNode(debugLabel: 'retry');
   final _errorAlt = FocusNode(debugLabel: 'other-engine'), _errorBack = FocusNode(debugLabel: 'back');
   final _stillBack = FocusNode(debugLabel: 'still-back');
-  final _errorExt = [FocusNode(debugLabel: 'ext-1'), FocusNode(debugLabel: 'ext-2')];
+  // Je externem Player ein Knopf in der Fehleranzeige
+  final _errorExt = [for (final id in ExternalPlayer.names.keys) FocusNode(debugLabel: 'ext-$id')];
   final _stillBtn = FocusNode(debugLabel: 'still');
   // Senderleiste unter der Bedienleiste (Live): Pfeil runter oder hochwischen
   final _stripNode = FocusNode(debugLabel: 'strip');
@@ -231,6 +235,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   // PC am Fernseher (Layout „Fernseher“) bekommt die Fernbedienungs-Oberfläche
   bool get _desktop => (Platform.isLinux || Platform.isWindows) && !_tv;
   int get _step => store.get('seekStep', 10);
+  // Symbol mit der eingestellten Sekundenzahl, sofern es eines gibt
+  IconData get _backIcon =>
+      const {5: Icons.replay_5_rounded, 10: Icons.replay_10_rounded, 30: Icons.replay_30_rounded}[_step] ??
+      Icons.fast_rewind_rounded;
+  IconData get _forwardIcon =>
+      const {5: Icons.forward_5_rounded, 10: Icons.forward_10_rounded, 30: Icons.forward_30_rounded}[_step] ??
+      Icons.fast_forward_rounded;
   int get _introSkip => store.get('introSkip', 85);
 
   /// Abspann: Karte „Nächste Folge“ sichtbar? Wert = Countdown-Fortschritt 0..1, null = keine Karte.
@@ -306,7 +317,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     _e.onCompleted = null;
     _e.state.removeListener(_onState);
-    _e.dispose();
+    if (!_released) _e.dispose();
     _root.dispose();
     _playBtn.dispose();
     _errorBtn.dispose();
@@ -337,6 +348,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       // Lief erst mit einer anderen Kennung: für diese Quelle merken
       if (!_everPlayed && _uaTry > 0 && _ua != null) Repo.rememberUserAgent(widget.source, _ua!);
       _everPlayed = true;
+    }
+    // Decoder liefert kein Bild (schwarz, evtl. mit Ton): kein Abbruch, erneutes Verbinden hilft nicht.
+    // Sofort den anderen Player nehmen
+    final dark = s.error?.contains(ExoEngine.noPicture) ?? false;
+    if (dark) {
+      _everPlayed = false;
+      _openedAt = DateTime(0);
     }
     // Server lehnt ab (401/403): oft ist nur die Player-Kennung gesperrt. Nächste versuchen, bevor der
     // Fehler erscheint oder der andere Player einspringt
@@ -390,6 +408,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     // Live-Streams brechen oft kurz ab: automatisch neu verbinden
     if (s.error != null &&
+        !dark &&
         _cur.live &&
         store.get('autoReconnect', true) &&
         _retries < 5 &&
@@ -473,6 +492,10 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
     // Heruntergeladen? Dann offline aus der Datei abspielen
     var url = downloads.localFile(item.url) ?? item.url;
+    if (widget.after != null) {
+      await widget.after!.timeout(const Duration(seconds: 3), onTimeout: () {}).catchError((_) {});
+      if (!mounted || id != _openId) return;
+    }
     if (adopt) {
       _onState(); // läuft schon: Stand übernehmen
     } else {
@@ -907,12 +930,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     barrierDismissible: true,
     barrierLabel: label,
     barrierColor: Colors.black38,
-    transitionDuration: store.anim,
+    transitionDuration: fxMs(380),
     transitionBuilder: (_, a, _, child) => SlideTransition(
       position: Tween(
         begin: Offset(left ? -1 : 1, 0),
         end: Offset.zero,
-      ).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+      ).animate(CurvedAnimation(parent: a, curve: Motion.enter, reverseCurve: Curves.easeInCubic)),
       child: child,
     ),
     pageBuilder: (c, _, _) => Align(
@@ -1083,9 +1106,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (m == null) return;
     _sleepTimer?.cancel();
     final s = _e.state.value;
-    // „Ende dieser Folge“: keine Abspann-Karte, am Ende schließen statt weiterspielen
+    // „Ende dieser Folge“: keine Abspann-Karte, am Ende schließen statt weiterspielen. Wieder aus: Karte zurück
+    if (_stopAtEnd != (m == -1)) _nextDismissed = m == -1;
     _stopAtEnd = m == -1;
-    if (_stopAtEnd) _nextDismissed = true;
     final d = _stopAtEnd
         ? Duration(milliseconds: ((s.duration - s.position).inMilliseconds / (_e.rate == 0 ? 1 : _e.rate)).round())
         : Duration(minutes: m);
@@ -1101,12 +1124,12 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   void _channelList() => _menu(() async {
     final i = await _panel<int>(tr('Senderliste'), left: true, width: 380, (c, _) {
-      return ListView.builder(
+      return ScrollFrom(offset: _i * 58.0 - 200, builder: (scroll) => ListView.builder(
         padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
         itemCount: widget.list.length,
         itemExtent: 58,
         // Zum aktuellen Sender scrollen
-        controller: ScrollController(initialScrollOffset: (_i * 58.0 - 200).clamp(0, double.infinity)),
+        controller: scroll,
         itemBuilder: (_, j) => Tap(
           fill: true,
           scale: 1,
@@ -1143,7 +1166,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             ],
           ),
         ),
-      );
+      ));
     });
     if (i != null && i != _i) _play(i);
   });
@@ -1282,7 +1305,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       (tr('Rechtsklick'), tr('Mehr')),
       ('Esc', tr('Vollbild beenden · Zurück')),
     ];
-    await showDialog(
+    await fxDialog(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(tr('Tastenkürzel')),
@@ -1329,7 +1352,9 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     return PopScope(
       canPop: !_controls || !_tv || _failed,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _hide();
+        if (didPop) return;
+        // Beim Neuverbinden lässt sich die Leiste nicht ausblenden: Zurück schließt dann den Player
+        _e.state.value.error != null ? Navigator.pop(context) : _hide();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -1481,7 +1506,8 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                         ignoring: !_controls,
                         child: AnimatedOpacity(
                           opacity: _controls ? 1 : 0,
-                          duration: store.anim * 1.5,
+                          duration: fxMs(_controls ? 260 : 200),
+                          curve: Curves.easeOut,
                           child: ExcludeFocus(excluding: !_controls || _failed, child: _overlay(cur, now)),
                         ),
                       ),
@@ -1526,6 +1552,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
 
   /// Video im gewählten Bildformat.
   Widget _video() {
+    if (_released) return const ColoredBox(color: Colors.black);
     final (_, fit, aspect) = fits[_fit]!;
     if (aspect != null) {
       return ColoredBox(
@@ -1726,7 +1753,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
       for (final e in stats.entries) (tr(e.key), e.value),
       if (downloads.localFile(_cur.url) != null) (tr('Quelle'), tr('Offline verfügbar')),
     ];
-    await showDialog(
+    await fxDialog(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(_cur.title),
@@ -1778,11 +1805,20 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   /// Gleiche Liste und Folge mit anderem Player neu öffnen (Position kommt aus dem Verlauf).
   void _replace(String? engine) {
     _saveProgress();
+    // Erst den alten Player freigeben: viele Anbieter erlauben nur eine Verbindung, TV-Boxen nur einen Decoder
+    for (final t in [_retryTimer, _graceTimer, _hideTimer]) {
+      t?.cancel();
+    }
+    _openId++;
+    _e.onCompleted = null;
+    _e.state.removeListener(_onState);
+    setState(() => _released = true);
+    final after = _e.dispose();
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
         settings: const RouteSettings(name: PlayerScreen.route),
-        builder: (_) => PlayerScreen(source: widget.source, list: widget.list, index: _i, engine: engine),
+        builder: (_) => PlayerScreen(source: widget.source, list: widget.list, index: _i, engine: engine, after: after),
       ),
     );
   }
@@ -1901,7 +1937,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
           left: 0,
           right: 0,
           top: 0,
-          child: SafeArea(
+          child: _edge(-1, SafeArea(
             child: Padding(
               padding: pad,
               child: Row(
@@ -1979,36 +2015,40 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ],
               ),
             ),
-          ),
+          )),
         ),
         // ---- Mitte: große Knöpfe (Handy/TV; am PC unten in der Leiste). Die Senderleiste braucht den Platz ----
         if (!_desktop && !_strip)
           Center(
-            child: FocusTraversalGroup(
+            child: AnimatedScale(
+              scale: _controls ? 1 : .88,
+              duration: fxMs(_controls ? 460 : 200),
+              curve: _controls ? Motion.spring : Curves.easeIn,
+              child: FxGroup(
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (cur.live && multi)
                     _Round(Icons.skip_previous_rounded, tr('Sender zurück'), () => _zap(-1), size: 56)
                   else if (!cur.live)
-                    _Round(Icons.replay_10_rounded, '−$_step s', () => _seek(-_step), size: 56),
+                    _Round(_backIcon, '−$_step s', () => _seek(-_step), size: 56),
                   SizedBox(width: compact ? 26 : 40),
                   _playPause(82),
                   SizedBox(width: compact ? 26 : 40),
                   if (cur.live && multi)
                     _Round(Icons.skip_next_rounded, tr('Sender vor'), () => _zap(1), size: 56)
                   else if (!cur.live)
-                    _Round(Icons.forward_10_rounded, '+$_step s', () => _seek(_step), size: 56),
+                    _Round(_forwardIcon, '+$_step s', () => _seek(_step), size: 56),
                 ],
               ),
-            ),
+            )),
           ),
         // ---- unten: Fortschritt / Sendung und Werkzeuge ----
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
-          child: SafeArea(
+          child: _edge(1, SafeArea(
             child: Padding(
               padding: pad,
               child: Column(
@@ -2038,16 +2078,25 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
                 ],
               ),
             ),
-          ),
+          )),
         ),
       ],
     );
   }
 
+  /// Leisten gleiten von ihrem Rand herein und wieder hinaus. [side]: -1 oben, 1 unten.
+  Widget _edge(int side, Widget child) => AnimatedSlide(
+    offset: _controls ? Offset.zero : Offset(0, .18 * side),
+    duration: fxMs(_controls ? 420 : 200),
+    curve: _controls ? Motion.enter : Curves.easeIn,
+    child: child,
+  );
+
   Widget _playPause(double size) => ValueListenableBuilder(
     valueListenable: _e.state,
     builder: (_, s, _) => _Round(
       s.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+      playing: s.playing,
       tr('Play/Pause'),
       _e.playOrPause,
       size: size,
@@ -2070,7 +2119,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   ];
 
   /// Handy/TV: beschriftete Knöpfe in einer Reihe.
-  Widget _chipBar(PlayItem cur, bool multi) => FocusTraversalGroup(
+  Widget _chipBar(PlayItem cur, bool multi) => FxGroup(
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(children: [for (final (icon, label, onTap) in _tools(cur, multi)) _Chip(icon, label, onTap)]),
@@ -2078,13 +2127,13 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
   );
 
   /// PC: Wiedergabe links, Titel in der Mitte, Werkzeuge als Symbole rechts.
-  Widget _desktopBar(PlayItem cur, bool multi) => FocusTraversalGroup(
+  Widget _desktopBar(PlayItem cur, bool multi) => FxGroup(
     child: Row(
       children: [
         _playPause(46),
         if (!cur.live) ...[
-          _IconBtn(Icons.replay_10_rounded, '−$_step s (←)', () => _seek(-_step)),
-          _IconBtn(Icons.forward_10_rounded, '+$_step s (→)', () => _seek(_step)),
+          _IconBtn(_backIcon, '−$_step s (←)', () => _seek(-_step)),
+          _IconBtn(_forwardIcon, '+$_step s (→)', () => _seek(_step)),
         ] else if (multi) ...[
           _IconBtn(Icons.skip_previous_rounded, tr('Sender zurück'), () => _zap(-1)),
           _IconBtn(Icons.skip_next_rounded, tr('Sender vor'), () => _zap(1)),
@@ -2321,7 +2370,7 @@ class _ChannelStripState extends State<_ChannelStrip> {
     padding: const EdgeInsets.only(top: 12),
     child: SizedBox(
       height: 100,
-      child: FocusTraversalGroup(
+      child: FxGroup(
         child: ListView.builder(
           scrollDirection: Axis.horizontal,
           controller: _scroll,
@@ -2398,7 +2447,7 @@ class _Chip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 19),
+            FxMorph(id: icon, turn: true, alignment: Alignment.center, child: Icon(icon, size: 19)),
             if (label.isNotEmpty) ...[
               const SizedBox(width: 7),
               Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
@@ -2425,7 +2474,10 @@ class _IconBtn extends StatelessWidget {
       radius: 100,
       scale: 1.15,
       fill: true,
-      child: Padding(padding: const EdgeInsets.all(9), child: Icon(icon, size: 27)),
+      child: Padding(
+        padding: const EdgeInsets.all(9),
+        child: FxMorph(id: icon, turn: true, alignment: Alignment.center, child: Icon(icon, size: 27)),
+      ),
     ),
   );
 }
@@ -2437,8 +2489,9 @@ class _Round extends StatelessWidget {
   final VoidCallback onTap;
   final double size;
   final bool autofocus;
+  final bool? playing; // Play/Pause: Symbol verwandelt sich
   final FocusNode? focusNode;
-  const _Round(this.icon, this.tip, this.onTap, {this.size = 56, this.autofocus = false, this.focusNode});
+  const _Round(this.icon, this.tip, this.onTap, {this.size = 56, this.autofocus = false, this.focusNode, this.playing});
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -2458,7 +2511,17 @@ class _Round extends StatelessWidget {
           color: Colors.black.withValues(alpha: size > 70 ? .45 : .3),
           border: Border.all(color: Colors.white24),
         ),
-        child: Icon(icon, size: size * .52),
+        child: playing == null
+            ? Icon(icon, size: size * .52)
+            : Center(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: playing! ? 1 : 0),
+                  duration: fxMs(260),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, v, _) =>
+                      AnimatedIcon(icon: AnimatedIcons.play_pause, progress: AlwaysStoppedAnimation(v), size: size * .48),
+                ),
+              ),
       ),
     ),
   );

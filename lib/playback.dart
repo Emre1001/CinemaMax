@@ -248,6 +248,23 @@ class ExoEngine extends Engine {
   int _gen = 0;
   bool _disposed = false;
 
+  /// Kennung aus FirstFrameWatchdog.java: der Decoder läuft, liefert aber kein Bild (schwarzer Bildschirm).
+  static const noPicture = 'NoVideoFrame';
+  // Adressen, bei denen die SurfaceView schwarz blieb: bis zum Beenden der App gleich als Textur öffnen
+  static final _useTexture = <String>{};
+  (String, Map<String, String>)? _opened;
+  bool _onSurface = false; // laufender Player zeichnet auf eine SurfaceView
+
+  // Stream, der gerade noch lädt: beim Weiterzappen oder Schließen sofort abbrechen. Er hält sonst bis zu 25 s
+  // eine Verbindung zum Anbieter und einen der wenigen Hardware-Decoder fest
+  Completer<void>? _abort;
+  Future<void> _aborted = Future.value();
+
+  Future<void> _stopLoading() {
+    if (_abort?.isCompleted == false) _abort!.complete();
+    return _aborted;
+  }
+
   /// Reihenfolge der Versuche: wie angegeben, ohne Endung zusätzlich als HLS,
   /// bei Xtream-Live das jeweils andere Format (.ts / .m3u8).
   static List<(String, VideoFormat?)> _candidates(String url) {
@@ -297,6 +314,10 @@ class ExoEngine extends Engine {
       _checkSize(c);
     }
     final err = v.hasError ? v.errorDescription : null;
+    if (err != null && err.contains(noPicture) && _onSurface && _opened != null) {
+      _reopenAsTexture(c);
+      return;
+    }
     // Live-MPEG-TS ohne Länge: das Plugin meldet eine riesige Dauer (siehe UNKNOWN_DURATION_MS), hier 0 = unbekannt
     final unknown = v.duration.inMilliseconds >= _unknownDurationMs;
     emit(PlaybackState(
@@ -313,6 +334,19 @@ class ExoEngine extends Engine {
       _completedSent = true;
       onCompleted?.call();
     }
+  }
+
+  /// SurfaceView blieb schwarz: denselben Stream an gleicher Stelle über eine Textur zeigen (4K ohne HDR ist
+  /// besser als kein Bild). Hilft auch das nicht, meldet der Player den Fehler und die App nimmt mpv.
+  Future<void> _reopenAsTexture(VideoPlayerController c) async {
+    final (url, headers) = _opened!;
+    final s = state.value;
+    final volume = c.value.volume, speed = c.value.playbackSpeed;
+    _useTexture.add(url);
+    await open(url, headers, start: s.duration > Duration.zero ? s.position : null);
+    if (_opened?.$1 != url) return;
+    if (volume != 1) await setVolume(volume);
+    if (speed != 1) await setRate(speed);
   }
 
   // ExoPlayer erkennt HLS nur an ".m3u8"; viele IPTV-Links haben keine Endung
@@ -332,8 +366,10 @@ class ExoEngine extends Engine {
     final old = _c;
     _ctrl.value = null;
     old?.removeListener(_sync);
+    await _stopLoading();
     await old?.dispose();
     if (gen != _gen || _disposed) return;
+    _opened = (url, headers);
     state.value = const PlaybackState();
     _completedSent = false;
     _playingSize = null;
@@ -342,8 +378,8 @@ class ExoEngine extends Engine {
     String? lastError;
     Future<VideoPlayerController?> tryOpen(String u, VideoFormat? hint) async {
       // Fernseher: SurfaceView zeigt 4K in voller Auflösung und HDR mit richtigen Farben
-      final view =
-          surface ?? store.get('surfaceView', isAndroidTv) ? VideoViewType.platformView : VideoViewType.textureView;
+      _onSurface = (surface ?? store.get('surfaceView', isAndroidTv)) && !_useTexture.contains(url);
+      final view = _onSurface ? VideoViewType.platformView : VideoViewType.textureView;
       // Heruntergeladene Datei oder Netzwerk-Stream
       final c = u.startsWith('/')
           ? VideoPlayerController.file(File(u), viewType: view)
@@ -351,14 +387,21 @@ class ExoEngine extends Engine {
           ? VideoPlayerController.contentUri(Uri.parse(u), viewType: view)
           : VideoPlayerController.networkUrl(Uri.parse(u.contains(' ') ? Uri.encodeFull(u) : u),
               httpHeaders: headers, formatHint: hint, viewType: view);
+      final abort = _abort = Completer<void>(), done = Completer<void>();
+      _aborted = done.future;
       try {
         // Manche Server antworten nie: nicht ewig warten
-        await c.initialize().timeout(const Duration(seconds: 25));
+        await Future.any([
+          c.initialize().timeout(const Duration(seconds: 25)),
+          abort.future.then((_) => throw StateError('abgebrochen')),
+        ]);
         return c;
       } catch (e) {
         lastError = e is TimeoutException ? tr('Zeitüberschreitung: Server antwortet nicht') : _short(e);
         await c.dispose();
         return null;
+      } finally {
+        done.complete();
       }
     }
 
@@ -538,6 +581,7 @@ class ExoEngine extends Engine {
     final c = _c;
     _ctrl.value = null;
     c?.removeListener(_sync);
+    await _stopLoading();
     await c?.dispose();
   }
 }

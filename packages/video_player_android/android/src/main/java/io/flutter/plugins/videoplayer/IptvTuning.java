@@ -91,9 +91,12 @@ public final class IptvTuning {
     }
   }
 
-  /** Player mit Software-Decoder als Rückfall und schnellem Start-Puffer. */
+  /**
+   * Player mit Software-Decoder als Rückfall und schnellem Start-Puffer. [surfaceView]: Bild direkt auf eine
+   * SurfaceView (Fernseher) statt in eine Textur, siehe {@link TvRenderersFactory}.
+   */
   @NonNull
-  public static ExoPlayer.Builder builder(@NonNull Context context) {
+  public static ExoPlayer.Builder builder(@NonNull Context context, boolean surfaceView) {
     allowInvalidCertificates();
     // FFmpeg-Tondecoder (Einstellung „ffmpegAudio“): on = nur wenn das Gerät das Format nicht kann
     String ffmpeg = setting(context, "ffmpegAudio", "on");
@@ -104,7 +107,7 @@ public final class IptvTuning {
                 ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON;
     DefaultRenderersFactory renderers =
-        new DefaultRenderersFactory(context)
+        new TvRenderersFactory(context, surfaceView)
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(extensions);
     DefaultLoadControl loadControl =

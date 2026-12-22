@@ -682,7 +682,7 @@ class _LanguagePage extends StatelessWidget {
           _ChoiceCard(
             index: 2 + i,
             selected: code == cur,
-            onTap: () => store.set('lang', code),
+            onTap: () => setLang(code),
             lead: _Lead(code == 'system'
                 ? Icon(Icons.language_rounded, color: Theme.of(context).colorScheme.primary)
                 : Text(code.toUpperCase(),
@@ -757,7 +757,7 @@ class _LookPage extends StatelessWidget {
         distance: 14,
         child: Wrap(spacing: 10, runSpacing: 10, children: [
           for (final (k, label) in [('system', tr('Wie das Gerät')), ('dark', tr('Dunkel')), ('light', tr('Hell'))])
-            _Chip(label: label, selected: theme == k, onTap: () => store.set('theme', k)),
+            _Chip(label: label, selected: theme == k, onTap: () => setTheme(k)),
         ]),
       ),
     ]);

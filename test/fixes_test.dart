@@ -188,7 +188,7 @@ void main() {
       await t.pumpWidget(const MaterialApp(
           home: Scaffold(body: Row(children: [SizedBox(width: 228), Expanded(child: SettingsBody(focusOnOpen: true))]))));
       await t.pumpAndSettle();
-      expect(find.byType(VerticalDivider), findsOneWidget);
+      expect(find.byType(FxSwitch), findsOneWidget); // rechte Spalte, gibt es nur zweispaltig
       expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
       expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<SettingsBody>(), isNotNull);
       store.set('layout', 'auto');

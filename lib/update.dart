@@ -12,9 +12,10 @@ import 'errors.dart';
 import 'external_player.dart';
 import 'store.dart';
 import 'ui/common.dart';
+import 'ui/motion.dart';
 
 /// Installierte Version. Muss zu `version:` in pubspec.yaml passen (test/update_test.dart prüft das).
-const appVersion = '1.7.5';
+const appVersion = '1.8.0';
 const _repo = 'Emre1001/CinemaMax';
 
 /// Beim Start: geladene Update-APKs und Windows-Setups löschen. Nach der Installation braucht sie niemand mehr,
@@ -96,7 +97,7 @@ Future<void> checkForUpdate(BuildContext c, {bool manual = false}) async {
     return;
   }
   if (!manual && store.get('skipVersion', '') == rel.version) return;
-  final a = await showDialog<String>(
+  final a = await fxDialog<String>(
     context: c,
     builder: (d) => AlertDialog(
       title: Text(tr('Update verfügbar')),
@@ -140,7 +141,7 @@ Future<void> _install(BuildContext c, Release rel) async {
   final client = http.Client();
   var cancelled = false;
   if (!c.mounted) return;
-  final dialog = showDialog<void>(
+  final dialog = fxDialog<void>(
     context: c,
     barrierDismissible: false,
     builder: (d) => AlertDialog(
