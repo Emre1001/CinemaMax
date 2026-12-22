@@ -5,15 +5,25 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import 'mqtt_relay.dart';
+
 /// Zugangsdaten von überall auf einen Fernseher bringen (z. B. für Freunde): der Empfänger zeigt
 /// einen Code (und QR), der Absender schickt die Daten über die App oder die Webseite.
 ///
-/// Ende-zu-Ende verschlüsselt über ein öffentliches Relay (ntfy.sh). Das Relay sieht nur den
-/// Chiffretext und ein aus dem Code abgeleitetes Thema, nie den Code selbst.
+/// Ende-zu-Ende verschlüsselt über öffentliche Vermittler: ntfy.sh und zwei MQTT-Broker. Die Webseite
+/// kann nur noch über MQTT senden (ntfy.sh sperrt Senden aus dem Browser), ältere App-Versionen hören
+/// nur auf ntfy.sh: die App nutzt deshalb alle. Die Vermittler sehen nur den Chiffretext und ein aus
+/// dem Code abgeleitetes Thema, nie den Code selbst.
 /// Verfahren (gleich in docs/tv/index.html): Schlüssel = HMAC-SHA256(Code, Zweck),
 /// Verschlüsselung = HMAC-SHA256 als Zähler-Schlüsselstrom, Echtheit = HMAC-SHA256 über Nonce + Chiffretext.
 class TvLink {
   static const relay = 'https://ntfy.sh';
+
+  /// Öffentliche MQTT-Broker (WebSocket mit TLS), gleiche Liste wie in docs/tv/tvlink.js.
+  static List<String> brokers = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+
+  /// ntfy.sh mitbenutzen (Tests schalten es ab).
+  static bool useNtfy = true;
   static const site = 'https://emre1001.github.io/CinemaMax/tv/';
 
   /// Crockford-Base32: keine verwechselbaren Zeichen (I, L, O, U).
@@ -49,6 +59,9 @@ class TvLink {
       Hmac(sha256, utf8.encode(code)).convert(utf8.encode('cinemamax-link-v1/$purpose')).bytes;
 
   String get topic => 'cmx-${_hex(_key('topic')).substring(0, 32)}';
+
+  /// Thema bei den MQTT-Brokern.
+  String get mqttTopic => 'cinemamax/$topic';
 
   List<int> _stream(List<int> nonce, int length) {
     final h = Hmac(sha256, _key('enc'));
@@ -89,14 +102,67 @@ class TvLink {
     }
   }
 
-  Future<void> send(Map<String, Object?> message) async {
-    final r = await http.post(Uri.parse('$relay/$topic'), body: seal(message)).timeout(const Duration(seconds: 15));
+  /// Über alle Vermittler senden; fertig, sobald einer die Nachricht angenommen hat (die übrigen laufen
+  /// im Hintergrund weiter). Fehler nur, wenn keiner sie annimmt.
+  Future<void> send(Map<String, Object?> message) {
+    final body = seal(message);
+    final tries = [
+      if (useNtfy) _sendNtfy(body),
+      for (final b in brokers) MqttRelay.publish(b, mqttTopic, body),
+    ];
+    final done = Completer<void>();
+    var failed = 0;
+    Object? error;
+    for (final t in tries) {
+      t.then((_) {
+        if (!done.isCompleted) done.complete();
+      }, onError: (Object e) {
+        error ??= e;
+        if (++failed == tries.length && !done.isCompleted) done.completeError(error!);
+      });
+    }
+    if (tries.isEmpty) done.completeError(StateError('Kein Vermittler eingestellt'));
+    return done.future;
+  }
+
+  Future<void> _sendNtfy(String body) async {
+    final r = await http.post(Uri.parse('$relay/$topic'), body: body).timeout(const Duration(seconds: 15));
     if (r.statusCode != 200) throw StateError('Relay: HTTP ${r.statusCode}');
   }
 
-  /// Nachrichten ab jetzt, verbindet bei Abbrüchen neu. Abbestellen beendet die Verbindung.
+  /// Nachrichten ab jetzt von allen Vermittlern, jede nur einmal (gleiche Nachricht kommt über mehrere).
   Stream<Map<String, Object?>> listen() {
     late StreamController<Map<String, Object?>> out;
+    final subs = <StreamSubscription<String>>[];
+    final seen = <String>{};
+
+    void add(String body) {
+      final m = open(body);
+      if (m == null || out.isClosed) return;
+      // Erst nach erfolgreicher Prüfung merken: Fremdes kann echte Nachrichten nicht verdrängen
+      final nonce = '${(jsonDecode(body) as Map)['n']}';
+      if (seen.add(nonce)) out.add(m);
+    }
+
+    out = StreamController(
+      onListen: () {
+        if (useNtfy) subs.add(_listenNtfy().listen(add));
+        for (final b in brokers) {
+          subs.add(MqttRelay.subscribe(b, mqttTopic).listen(add));
+        }
+      },
+      onCancel: () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+      },
+    );
+    return out.stream;
+  }
+
+  /// Rohtexte von ntfy.sh ab jetzt (5 s Puffer), verbindet bei Abbrüchen neu.
+  Stream<String> _listenNtfy() {
+    late StreamController<String> out;
     http.Client? client;
     var since = '${DateTime.now().millisecondsSinceEpoch ~/ 1000 - 5}';
     var stopped = false;
@@ -111,8 +177,7 @@ class TvLink {
             final e = jsonDecode(line) as Map;
             if (e['event'] != 'message') continue;
             since = '${e['id']}';
-            final m = open('${e['message']}');
-            if (m != null && !stopped) out.add(m);
+            if (!stopped) out.add('${e['message']}');
           }
         } catch (_) {/* Netz weg: gleich neu verbinden */}
         client?.close();
