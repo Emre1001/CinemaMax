@@ -118,7 +118,7 @@ class PlayerScreen extends StatefulWidget {
       {bool fromStart = false, Engine? handoff, Rect? from}) async {
     // Externer Player gewählt (Einstellungen → Player): dort abspielen, bei Fehlern doch hier
     final ext = store.get('extPlayer', '');
-    if (ext.isNotEmpty) {
+    if (ext.isNotEmpty && !(list[index].live && store.get('extVodOnly', false))) {
       handoff?.dispose();
       handoff = null;
       if (await playExternal(c, s, list[index], ext, fromStart: fromStart)) return;
@@ -334,6 +334,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     if (_phone) _device.invokeMethod('autoPip', false).catchError((_) {});
     WidgetsBinding.instance.removeObserver(this);
     if (--_open == 0 && Platform.isAndroid) {
+      _device.invokeMethod('restoreFrameRate').catchError((_) {});
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setPreferredOrientations([]);
     }
@@ -523,6 +524,7 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
     }
     _advancing = false;
     _capQuality(id);
+    _matchFrameRate(id);
     final rate = store.get('defaultRate', 1.0);
     if (!item.live && rate != 1.0) _e.setRate(rate);
     if (_muted || _volume != 1) _e.setVolume(_muted ? 0 : _volume);
@@ -540,6 +542,27 @@ class _PlayerScreenState extends State<PlayerScreen> with WidgetsBindingObserver
             if (mounted && id == _openId) setState(() => _epg = e);
           })
           .catchError((_) {});
+    }
+  }
+
+  /// Fernseher auf die Bildrate des Videos stellen (Android, Einstellung „afr“).
+  Future<void> _matchFrameRate(int id) async {
+    if (!Platform.isAndroid || !store.get('afr', false)) return;
+    // Die Bildrate steht erst fest, wenn die ersten Bilder liefen
+    for (final wait in const [1500, 2000, 4000]) {
+      await Future.delayed(Duration(milliseconds: wait));
+      if (!mounted || id != _openId) return;
+      final switched = await _device
+          .invokeMethod<bool>('matchFrameRate', await _e.frameRate())
+          .catchError((_) => false);
+      if (switched == null) continue;
+      // Beim Umschalten bleibt der Bildschirm kurz schwarz: Film so lange anhalten
+      if (switched && mounted && id == _openId && !_cur.live && _e.state.value.playing) {
+        await _e.pause();
+        await Future.delayed(const Duration(seconds: 2));
+        if (mounted && id == _openId) _e.play();
+      }
+      return;
     }
   }
 

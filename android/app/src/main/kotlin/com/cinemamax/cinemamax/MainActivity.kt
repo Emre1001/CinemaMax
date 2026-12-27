@@ -124,6 +124,11 @@ class MainActivity : FlutterActivity() {
                         "cores" to Runtime.getRuntime().availableProcessors(),
                     ))
                 }
+                "matchFrameRate" -> result.success(matchFrameRate(call.arguments as? Double))
+                "restoreFrameRate" -> {
+                    setDisplayMode(0)
+                    result.success(null)
+                }
                 "deviceCheck" -> Thread {
                     val r = runCatching { deviceCheck() }
                     runOnUiThread { r.fold({ result.success(it) }, { result.error("check", it.message, null) }) }
@@ -173,6 +178,35 @@ class MainActivity : FlutterActivity() {
             "refresh" to (d?.refreshRate?.toDouble() ?: 0.0),
             "hdr" to hdr,
         )
+    }
+
+    /// Anzeigemodus passend zur Bildrate des Videos wählen (gleiche Auflösung). [requested] null = die vom
+    /// ExoPlayer gemessene. Ergebnis: null = Bildrate noch unbekannt, true = umgeschaltet.
+    private fun matchFrameRate(requested: Double?): Boolean? {
+        if (Build.VERSION.SDK_INT < 23) return false
+        val fps = requested ?: io.flutter.plugins.videoplayer.IptvTuning.frameRate().toDouble()
+        if (fps < 10) return null
+        @Suppress("DEPRECATION")
+        val d = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+        val now = d?.mode ?: return false
+        // Ganzes Vielfaches der Bildrate (24 → 24/48/120 Hz, 25 → 50 Hz), bei Gleichstand die höhere Rate
+        fun error(hz: Float): Double {
+            val k = Math.round(hz / fps)
+            return if (k < 1) Double.MAX_VALUE else Math.abs(hz / k - fps)
+        }
+        val best = d.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .filter { error(it.refreshRate) < 0.1 }
+            .minWithOrNull(compareBy({ Math.round(error(it.refreshRate) * 100) }, { -it.refreshRate }))
+            ?: return false
+        if (best.modeId == now.modeId) return false
+        setDisplayMode(best.modeId)
+        return true
+    }
+
+    private fun setDisplayMode(id: Int) {
+        if (Build.VERSION.SDK_INT < 23 || window.attributes.preferredDisplayModeId == id) return
+        window.attributes = window.attributes.also { it.preferredDisplayModeId = id }
     }
 
     private fun installed(pkg: String) = try {

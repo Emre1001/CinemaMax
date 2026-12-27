@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../i18n.dart';
 import '../errors.dart';
 import '../downloads.dart';
+import '../external_player.dart';
 import '../models.dart';
 import '../repo.dart';
 import '../store.dart';
@@ -34,6 +35,7 @@ class _DetailScreenState extends State<DetailScreen> {
   int _season = 1;
   Object? _error;
   final _scroll = ScrollController();
+  List<String> _externals = []; // installierte externe Player
 
   /// Ähnliches: gleiche Kategorie, einmal bestimmt (Listen haben bis zu 100 000 Einträge).
   late final List<MediaItem> _similar = [
@@ -60,6 +62,9 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     store.addListener(_onStore);
+    ExternalPlayer.available().then((v) {
+      if (mounted) setState(() => _externals = v);
+    });
     if (_xtream) {
       Repo.xtreamInfo(widget.source, m).then((i) {
         if (mounted) setState(() => _info = i);
@@ -107,6 +112,14 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  /// Film oder Folge in Kodi, VLC, MX Player … öffnen (bei mehreren mit Auswahl).
+  Future<void> _external(PlayItem item) async {
+    var id = _externals.length == 1 ? _externals.first : null;
+    id ??= await pick<String>(context, tr('Externer Player'), {for (final x in _externals) x: ExternalPlayer.names[x]!});
+    if (id == null || !mounted) return;
+    await playExternal(context, widget.source, item, id);
+  }
+
   String? _s(String k) {
     final v = _info[k];
     if (v == null || '$v'.trim().isEmpty) return null;
@@ -144,6 +157,8 @@ class _DetailScreenState extends State<DetailScreen> {
               icon: Icons.replay_rounded,
               onTap: () => PlayerScreen.open(context, widget.source, [PlayItem(m.url!, m.name, m)], 0, fromStart: true)),
         DownloadButton(source: widget.source, item: m, url: m.url!, title: m.name),
+        if (_externals.isNotEmpty)
+          Pill(tr('Externer Player'), icon: Icons.open_in_new_rounded, onTap: () => _external(PlayItem(m.url!, m.name, m))),
       ],
       if (m.kind == Kind.series && _eps != null && _eps!.isNotEmpty)
         Pill(last != null ? tr('Weiter: S{0} E{1}', [last.season, last.number]) : tr('Erste Folge abspielen'),
@@ -151,6 +166,10 @@ class _DetailScreenState extends State<DetailScreen> {
             primary: true,
             autofocus: true,
             onTap: () => _playEpisode(last ?? _eps!.first)),
+      if (m.kind == Kind.series && _eps != null && _eps!.isNotEmpty && _externals.isNotEmpty)
+        Pill(tr('Externer Player'),
+            icon: Icons.open_in_new_rounded,
+            onTap: () => _external(episodeList(m, [last ?? _eps!.first]).first)),
       ListenableBuilder(
         listenable: store,
         builder: (_, _) => Pill(store.isFav(widget.source, m) ? tr('In Favoriten') : tr('Favorit'),
@@ -320,6 +339,7 @@ class _DetailScreenState extends State<DetailScreen> {
                             e: e,
                             fallback: m.logo,
                             onTap: () => _playEpisode(e),
+                            onLongPress: _externals.isEmpty ? null : () => _external(episodeList(m, [e]).first),
                             trailing: DownloadButton(
                                 source: widget.source, item: m, url: e.url, title: '${m.name} S${e.season}E${e.number}', compact: true),
                           ),
@@ -373,8 +393,9 @@ class _EpisodeRow extends StatelessWidget {
   final Episode e;
   final String? fallback;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final Widget? trailing;
-  const _EpisodeRow({required this.e, required this.fallback, required this.onTap, this.trailing});
+  const _EpisodeRow({required this.e, required this.fallback, required this.onTap, this.onLongPress, this.trailing});
 
   @override
   Widget build(BuildContext context) {
@@ -387,6 +408,7 @@ class _EpisodeRow extends StatelessWidget {
         Expanded(
           child: Tap(
             onTap: onTap,
+            onLongPress: onLongPress,
             fill: true,
             scale: 1.01,
             child: Padding(

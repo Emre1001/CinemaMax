@@ -192,6 +192,11 @@ public final class IptvTuning {
     return out;
   }
 
+  /** Bildrate des laufenden Videos, 0 = noch unbekannt (siehe FrameRate). */
+  public static float frameRate() {
+    return FrameRate.current();
+  }
+
   /** Echte Bildschirmauflösung: Fernseher melden den 4K-Modus, auch wenn die Oberfläche in 1080p läuft. */
   @NonNull
   public static int[] displaySize(@NonNull Context context) {

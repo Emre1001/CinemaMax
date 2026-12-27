@@ -181,7 +181,7 @@ class _StartScreenState extends State<StartScreen> {
   }
 
   void _autoOpen() {
-    if (!store.get('askOnStart', true)) {
+    if (!store.get('askOnStart', false)) {
       final mode = store.get('lastMode', '');
       final last = store.sources.where((s) => s.id == store.get('lastSource', '')).firstOrNull;
       if (mode == 'iptv') openSource(context, last ?? iptvSource());

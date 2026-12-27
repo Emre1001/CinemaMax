@@ -103,6 +103,26 @@ void main() {
     expect(EpgStore.nowIn(const []), isNull);
   });
 
+  testWidgets('Senderliste als Liste: eine Zeile je Sender, auch auf dem Fernseher', (t) async {
+    t.view.physicalSize = const Size(960, 540);
+    t.view.devicePixelRatio = 1;
+    addTearDown(() {
+      t.view.reset();
+      store.set('liveAsList', false);
+    });
+    final s = Source(id: 'l', name: 'L', type: SourceType.m3u, url: 'http://h.tv/x.m3u');
+    final items = [for (var i = 0; i < 4; i++) MediaItem(id: '$i', name: 'Sender $i', kind: Kind.live, group: 'g', url: 'http://h.tv/$i')];
+    Widget app() => MaterialApp(home: Scaffold(body: MediaGrid(source: s, items: items)));
+    await t.pumpWidget(app());
+    await t.pump(const Duration(seconds: 1));
+    expect(t.getTopLeft(find.text('Sender 1')).dy, t.getTopLeft(find.text('Sender 0')).dy);
+    store.set('liveAsList', true);
+    await t.pumpWidget(app());
+    await t.pump(const Duration(seconds: 1));
+    expect(t.getTopLeft(find.text('Sender 1')).dy, greaterThan(t.getTopLeft(find.text('Sender 0')).dy));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('Rise behält Fokus und Zustand, wenn die Bewegung endet', (t) async {
     final f = FocusNode();
     addTearDown(f.dispose);

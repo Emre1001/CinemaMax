@@ -170,6 +170,7 @@ class _BrowseScreenState extends State<BrowseScreen> {
                   )
                 : Pill(tr('Suchen'), icon: Icons.search_rounded, onTap: _openSearch),
           ),
+        if (_tab == Tab.live) _viewToggle(phone),
         if (widget.source.id.startsWith('iptv-'))
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -187,6 +188,23 @@ class _BrowseScreenState extends State<BrowseScreen> {
           child: const Padding(padding: EdgeInsets.all(10), child: Icon(Icons.refresh_rounded)),
         ),
       ];
+
+  /// Senderliste: zwischen Kacheln und Liste umschalten (dieselbe Einstellung wie unter Darstellung).
+  Widget _viewToggle(bool phone) {
+    final list = store.get('liveAsList', false);
+    final icon = list ? Icons.grid_view_rounded : Icons.view_list_rounded;
+    void toggle() {
+      store.set('liveAsList', !list);
+      setState(() {});
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: phone
+          ? Tap(radius: 100, onTap: toggle, child: Padding(padding: const EdgeInsets.all(10), child: Icon(icon)))
+          : Pill(tr(list ? 'Kacheln' : 'Liste'), icon: icon, onTap: toggle),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1034,9 +1052,10 @@ class _MediaGridState extends State<MediaGrid> {
     const gap = 16.0;
     return LayoutBuilder(builder: (context, box) {
       // Kachelhöhe aus Breite plus Text: bei großer Schrift läuft nichts über
-      final maxW = listMode ? 520.0 : (live ? 210 : 168) * s;
+      final maxW = (live ? 210 : 168) * s;
       final room = math.max(1.0, box.maxWidth - pad.horizontal);
-      final cols = math.max(1, (room / (maxW + gap)).ceil());
+      // Liste: immer eine Spalte, ein Sender pro Zeile
+      final cols = listMode ? 1 : math.max(1, (room / (maxW + gap)).ceil());
       final w = (room - gap * (cols - 1)) / cols;
       final scaler = MediaQuery.textScalerOf(context);
       return GridView.builder(
@@ -1044,9 +1063,9 @@ class _MediaGridState extends State<MediaGrid> {
         clipBehavior: Clip.hardEdge,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: cols,
-          mainAxisExtent: listMode ? 52 + scaler.scale(18) : (live ? w * .62 + 24 + scaler.scale(36) : w * 1.5 + posterText(context)),
+          mainAxisExtent: listMode ? 26 + scaler.scale(42) : (live ? w * .62 + 24 + scaler.scale(36) : w * 1.5 + posterText(context)),
           crossAxisSpacing: gap,
-          mainAxisSpacing: listMode ? 10 : 18,
+          mainAxisSpacing: listMode ? 8 : 18,
         ),
         itemCount: items.length,
         itemBuilder: (c, i) => Rise(
@@ -1126,7 +1145,35 @@ class _MediaTileState extends State<MediaTile> {
           child: listMode
               ? Row(children: [
                   SizedBox(width: 90, child: Padding(padding: const EdgeInsets.all(8), child: Artwork(item.logo, item.name, fit: BoxFit.contain, width: 90))),
-                  Expanded(child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      // Aktuelle Sendung wie in der Kachel
+                      ListenableBuilder(
+                        listenable: epg,
+                        builder: (_, _) {
+                          final now = epg.now(source, item.epgId);
+                          return now == null
+                              ? const SizedBox.shrink()
+                              : Row(children: [
+                                  SizedBox(
+                                    width: 46,
+                                    child: LinearProgressIndicator(
+                                        value: now.progress, minHeight: 2.5, color: store.accent, backgroundColor: ink(.12)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(now.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 11.5, color: textDim)),
+                                  ),
+                                ]);
+                        },
+                      ),
+                    ]),
+                  ),
                   if (fav) Padding(padding: const EdgeInsets.only(right: 12), child: Icon(Icons.bookmark_rounded, size: 18, color: store.accent)),
                 ])
               : Stack(children: [

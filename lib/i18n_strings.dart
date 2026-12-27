@@ -637,6 +637,11 @@ const strings = <String, Map<String, String>>{
     'Lehnt ein Server den Stream ab (HTTP 403), probiert die App VLC, okhttp, IPTV Smarters und Browser': 'If a server rejects the stream (HTTP 403), the app tries VLC, okhttp, IPTV Smarters and browser',
     'Tunneling (4K auf TV-Boxen)': 'Tunneling (4K on TV boxes)',
     'Bild und Ton laufen direkt im Chip der Box: 4K ruckelt weniger. Aus, wenn das Bild schwarz bleibt': 'Picture and sound run directly in the chip of the box: less stutter in 4K. Turn off if the picture stays black',
+    'Kacheln': 'Tiles',
+    'Externer Player nur für Filme & Serien': 'External player for movies & series only',
+    'Live-Sender laufen weiter im eingebauten Player': 'Live channels keep playing in the built-in player',
+    'Bildwiederholrate anpassen': 'Match frame rate',
+    'Stellt den Fernseher passend zum Video um (z. B. 24 Hz für Filme). Ab Android 6, Bild kurz schwarz': 'Switches the TV to suit the video (e.g. 24 Hz for movies). Android 6 and later, screen goes black briefly',
   },
   'tr': {
     'Was läuft, Rückschau': 'Ne oynuyor, geriye dönük izleme',
@@ -1275,5 +1280,10 @@ const strings = <String, Map<String, String>>{
     'Lehnt ein Server den Stream ab (HTTP 403), probiert die App VLC, okhttp, IPTV Smarters und Browser': 'Sunucu yayını reddederse (HTTP 403) uygulama VLC, okhttp, IPTV Smarters ve tarayıcıyı dener',
     'Tunneling (4K auf TV-Boxen)': 'Tunneling (TV kutularında 4K)',
     'Bild und Ton laufen direkt im Chip der Box: 4K ruckelt weniger. Aus, wenn das Bild schwarz bleibt': 'Görüntü ve ses doğrudan kutunun çipinde çalışır: 4K daha az takılır. Görüntü siyah kalırsa kapatın',
+    'Kacheln': 'Döşemeler',
+    'Externer Player nur für Filme & Serien': 'Harici oynatıcı yalnızca film ve dizilerde',
+    'Live-Sender laufen weiter im eingebauten Player': 'Canlı kanallar yerleşik oynatıcıda oynamaya devam eder',
+    'Bildwiederholrate anpassen': 'Kare hızını eşitle',
+    'Stellt den Fernseher passend zum Video um (z. B. 24 Hz für Filme). Ab Android 6, Bild kurz schwarz': 'Televizyonu videoya uygun ayarlar (örn. filmler için 24 Hz). Android 6 ve üstü, ekran kısa süre kararır',
   },
 };
