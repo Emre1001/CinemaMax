@@ -13,15 +13,45 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-24.04
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: subosito/flutter-action@v2
         with: { channel: stable, flutter-version: '3.47.7' }
+      # Release-Schlüssel aus den Repository-Secrets als android/key.properties + android/cinemamax.keystore
+      # (wie auf dem eigenen Rechner). Ohne Secrets: Debug-Schlüssel, die APK kommt dann nicht ans Release.
+      - id: key
+        name: Release-Schlüssel einrichten
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "Keine Signatur-Secrets: APK nur zur Kontrolle (Debug-Schlüssel)"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > android/cinemamax.keystore
+          esc() { printf '%s' "$1" | sed 's/\\/\\\\/g'; } # Backslash in .properties verdoppeln
+          {
+            echo "storeFile=cinemamax.keystore"
+            echo "storePassword=$(esc "$STORE_PASSWORD")"
+            echo "keyAlias=$(esc "$KEY_ALIAS")"
+            echo "keyPassword=$(esc "${KEY_PASSWORD:-$STORE_PASSWORD}")"
+          } > android/key.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
       - run: flutter build apk --release
+      - name: APK benennen
+        run: |
+          v=$(grep -E '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([0-9.]+).*/\1/')
+          mkdir -p dist && cp build/app/outputs/flutter-apk/app-release.apk "dist/CinemaMax-$v.apk"
       - uses: actions/upload-artifact@v4
-        with: { name: android-apk, path: build/app/outputs/flutter-apk/app-release.apk }
+        with: { name: android-apk, path: dist/*.apk }
 
   linux:
     runs-on: ubuntu-22.04 # ältere glibc: läuft auf mehr Distributionen
@@ -55,19 +85,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: windows-setup, path: dist/*.exe }
 
-  # Bei einem Tag: Linux-Pakete und Windows-Installer ans Release hängen.
-  # Die APK wird lokal mit demselben Schlüssel wie bisher signiert und von Hand angehängt,
-  # sonst ließe sie sich nicht über eine vorhandene Installation aktualisieren.
+  # Bei einem Tag: Linux-Pakete, Windows-Installer und (mit Signatur-Secrets) die APK ans Release hängen.
+  # Ohne Secrets die APK wie bisher lokal mit dem Release-Schlüssel signieren und von Hand anhängen.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [android, linux, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
+      # Nur eine mit dem Release-Schlüssel signierte APK veröffentlichen: mit dem Debug-Schlüssel ließe
+      # sie sich nicht über eine vorhandene Installation aktualisieren
+      - if: needs.android.outputs.signed != 'true'
+        run: rm -f out/*.apk
       - uses: softprops/action-gh-release@v2
         with:
           files: |
+            out/*.apk
             out/*.deb
             out/*.rpm
             out/*.AppImage
