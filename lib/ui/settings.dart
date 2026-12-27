@@ -118,6 +118,9 @@ List<_Cat> get _cats => [
           for (final e in ExternalPlayer.names.entries)
             if (Platform.isAndroid || ExternalPlayer.desktop.contains(e.key)) e.key: e.value,
         }),
+    _Opt('extVodOnly', 'Externer Player nur für Filme & Serien', false,
+        hint: 'Live-Sender laufen weiter im eingebauten Player',
+        visible: () => store.get('extPlayer', '').isNotEmpty),
     _Opt('autoMpv', 'Bei Fehlern anderen Player versuchen', true,
         hint: 'ExoPlayer und mpv springen füreinander ein (z. B. bei 4K oder DTS-Ton)',
         visible: () => Platform.isAndroid),
@@ -139,6 +142,9 @@ List<_Cat> get _cats => [
     const _Opt('hwdec', 'Hardware-Dekodierung', true, hint: 'Aus bei Bildfehlern oder grünem Bild'),
     const _Opt('bufferMb', 'Puffergröße', 64, options: {16: '16 MB', 32: '32 MB', 64: '64 MB', 128: '128 MB', 256: '256 MB'}),
     const _Opt('fit', 'Standard-Bildformat', 'contain', options: {'contain': 'Einpassen', 'original': 'Original (1:1)', 'cover': 'Zoomen', 'fill': 'Strecken', '169': '16:9', '43': '4:3'}),
+    _Opt('afr', 'Bildwiederholrate anpassen', false,
+        hint: 'Stellt den Fernseher passend zum Video um (z. B. 24 Hz für Filme). Ab Android 6, Bild kurz schwarz',
+        visible: () => Platform.isAndroid),
     const _Opt('deinterlace', 'Deinterlacing', false, hint: 'Für ältere SD-/1080i-Sender'),
     const _Head('Bedienung'),
     const _Opt('hideSec', 'Bedienleiste ausblenden nach', 5, options: {3: '3 s', 5: '5 s', 8: '8 s', 12: '12 s'}),
@@ -227,7 +233,7 @@ List<_Cat> get _cats => [
   _Cat('Start', 'Startbildschirm, Animation, Updates', Icons.rocket_launch_outlined, [
     const _Opt('intro', 'Startanimation', false, hint: 'Aus: App öffnet sofort'),
     const _Opt('introSound', 'Startton', true),
-    const _Opt('askOnStart', 'Beim Start Modus wählen', true, hint: 'Aus: letzte Quelle direkt öffnen'),
+    const _Opt('askOnStart', 'Beim Start Modus wählen', false, hint: 'Aus: letzte Quelle direkt öffnen'),
     const _Opt('startTab', 'Startbereich', 'mine',
         options: {'mine': 'Start', 'live': 'Live TV', 'guide': 'TV-Guide', 'movie': 'Filme', 'series': 'Serien'}),
     const _Opt('updateCheck', 'Nach Updates fragen', true, hint: 'Beim Start prüfen, ob eine neue Version da ist'),

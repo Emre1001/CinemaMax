@@ -212,6 +212,9 @@ abstract class Engine {
   Widget view(BoxFit fit);
   Future<void> dispose();
 
+  /// Bildrate für „Bildwiederholrate anpassen“. null = Android misst selbst (ExoPlayer), 0 = noch unbekannt.
+  Future<double?> frameRate() async => null;
+
   /// Technische Werte für die Info-Anzeige (Decoder, Bildrate, verworfene Bilder …).
   Future<Map<String, String>> stats() async => {};
 
@@ -746,6 +749,9 @@ class MpvEngine extends Engine {
       return null;
     }
   }
+
+  @override
+  Future<double?> frameRate() async => double.tryParse(await property('container-fps') ?? '') ?? 0;
 
   @override
   bool get canTune => true;

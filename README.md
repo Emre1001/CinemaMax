@@ -26,6 +26,13 @@ M3U, Xtream Codes, Stalker und freie IPTV-Sender in einer App. Ohne Werbung, ohn
 
 ---
 
+## 🆕 Neu in 1.8.2
+
+- **Senderliste als Liste**: im Live-Bereich oben zwischen Kacheln und Liste umschalten; ein Sender pro Zeile mit laufender Sendung
+- **Externer Player** (Kodi, VLC, MX Player …): eigener Knopf auf der Film- und Serienseite, Folgen auch per OK gedrückt halten; wahlweise nur für Filme & Serien, während Live in der App bleibt
+- **Bildwiederholrate anpassen** (Android ab 6, zuschaltbar unter Einstellungen › Player): der Fernseher wechselt passend zum Video, z. B. auf 24 Hz für Filme
+- **Letzter Zugang**: die App öffnet ihn beim Start direkt. Wer jedes Mal wählen möchte: Einstellungen › Start › „Beim Start Modus wählen“
+
 ## 🛠️ Fehlerfix in 1.8.1
 
 - **An Fernseher senden** (QR-Code scannen, auf dem Handy eingeben): funktioniert wieder. Der bisherige Vermittler ntfy.sh nimmt keine Nachrichten mehr aus Webseiten an; die Seite sendet jetzt über öffentliche MQTT-Broker (HiveMQ, EMQX), weiterhin Ende-zu-Ende verschlüsselt. Der Fernseher braucht dafür 1.8.1

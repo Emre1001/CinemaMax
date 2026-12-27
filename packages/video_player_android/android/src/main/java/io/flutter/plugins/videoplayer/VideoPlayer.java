@@ -89,6 +89,8 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
     setAudioAttributes(exoPlayer, options.mixWithOthers);
     watchdog = new FirstFrameWatchdog(exoPlayer, events, mainHandler);
     watchdog.start();
+    // CinemaMax: Bildrate für „Bildwiederholrate anpassen“ messen
+    exoPlayer.setVideoFrameMetadataListener(new FrameRate());
   }
 
   public void setDisposeHandler(@Nullable DisposeHandler handler) {
